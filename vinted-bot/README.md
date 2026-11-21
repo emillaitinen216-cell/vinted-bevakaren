@@ -316,6 +316,12 @@ med `/legit` eller `/sald` får stå kvar (`clean_deal_topics`).
 fynd kommit på 12 timmar (`owner_alarms`). I molnet startar dessutom *Vinted-vakten*
 (`.github/workflows/vinted-vakt.yml`) boten igen om ingen körning är igång – den tittar var 30:e minut.
 
+**♻️ Återställ raderade meddelanden.** Telegram kan inte ångra raderade meddelanden, men boten har
+sparat texten i det den skickat. Skriv `/aterstall` privat till boten (eller ändra
+`restore_messages` i `config.yaml`), så lägger den upp osålda fynd från de senaste 48 timmarna igen –
+utan ljud, utan bild, i rätt flik – och skriver infotexterna i flikarna på nytt. Medlemmarnas egna
+meddelanden går inte att få tillbaka.
+
 **🎟️ Ansökan med betalning.** Nya medlemmar kan ansöka via en länk och släppas in när de
 betalat. Skriv privat till boten (bara ägaren kan):
 

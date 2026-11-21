@@ -1477,6 +1477,35 @@ class GroupFeatureTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return vb.TelegramNotifier(TOKEN, self.GROUP, legit_button=True, store=self.store, **kw)
 
+    def test_restore_reposts_unsold_deals_silently_and_rewrites_info_pages(self):
+        api = FakeBotApi()
+        tg = self.notifier(api, fallback_chat="1")
+        search = make_search(self.cfg, name="Moncler", tags=["Dunjacka"])
+        now = int(vb.time.time())
+        for item_id, status, hours_ago in ((41, None, 5), (42, "SÅLD", 4), (43, None, 100)):
+            self.store.db.execute("INSERT INTO deals VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                  (item_id, now, "Moncler", "Moncler", "Maya", 900, 950, 2000, 1000, "u"))
+            self.store.record_sent(self.GROUP, item_id, item_id, "photo",
+                                   "<b>🔥 Moncler – 900 kr (≈ +1 000 kr)</b>\nMoncler Maya &amp; mössa\n💰 900 kr",
+                                   f"{BASE}/items/{item_id}")
+            self.store.db.execute("UPDATE sent SET ts = ?, status = ? WHERE item_id = ?",
+                                  (now - hours_ago * 3600, status, item_id))
+        self.store.set_setting(f"info:{self.GROUP}:👋 Välkommen", "77:abc")
+        self.store.set_setting(f"topic:{self.GROUP}:Dunjackor", "510")
+        bot = vb.Bot(self.cfg, [search], FakeClient(), self.store, [tg])
+        with self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.restore_messages(tg, pause=0), 1)              # bara den osålda, inom 48 timmar
+        (post, owner) = api.made("sendMessage")
+        self.assertEqual(post["text"], "<b>🔥 Moncler – 900 kr (≈ +1 000 kr)</b>\nMoncler Maya &amp; mössa\n💰 900 kr")
+        self.assertTrue(post["disable_notification"])                            # tyst
+        self.assertEqual(post["message_thread_id"], 510)                         # i rätt flik
+        self.assertIn("♻️ Återställt", owner["text"])
+        self.assertEqual(self.store.get_setting(f"info:{self.GROUP}:👋 Välkommen"), "")  # skrivs igen
+        statuses = dict(self.store.db.execute("SELECT message_id, status FROM sent WHERE item_id = 41"))
+        self.assertEqual(statuses[41], "RADERAD")                                # det gamla inlägget
+        self.assertIsNone(statuses[100])                                         # det nya följs som vanligt
+        self.assertFalse(tg.silent)
+
     def deal_msg(self, item_id=42, topic="Dunjackor"):
         return vb.Message("🔥 Moncler", ["Pris: 900 kr"], f"{BASE}/items/{item_id}-jacka", f"{BASE}/p.jpg",
                           item_id=item_id, topic=topic)

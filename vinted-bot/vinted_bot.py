@@ -36,7 +36,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 
 import yaml
@@ -873,6 +873,7 @@ class TelegramNotifier:
                  hint_gate=None, legit_button: bool = False, store: "Store | None" = None, quiet=None):
         self.api = f"https://api.telegram.org/bot{token}"
         self.legit_button = legit_button  # bara när LegitListener lyssnar, annars gör knapparna inget
+        self.silent = False               # skicka utan ljud, t.ex. när fynd läggs upp igen
         self.store = store                # ämnenas id:n och skickade fynd (för "❌ SÅLD")
         self.quiet = quiet or (lambda: False)  # tyst natt: meddelanden utan ljud
         self._forum: bool | None = None   # har gruppen Ämnen påslaget? Kollas en gång per varv
@@ -1041,7 +1042,7 @@ class TelegramNotifier:
         payload: dict = {"parse_mode": "HTML"}
         if rows:
             payload["reply_markup"] = {"inline_keyboard": rows}
-        if self.quiet():
+        if self.silent or self.quiet():
             payload["disable_notification"] = True
         topic_key = None
         if thread := self._thread(target, msg.topic):
@@ -2905,6 +2906,11 @@ class LegitListener:
         if private and command in ("/lank", "/länk", "/betalinfo") and str(user_id) == self.owner(store):
             self.owner_command(command, parts[1] if len(parts) > 1 else "", chat, store)
             return
+        if private and command in ("/aterstall", "/återställ") and str(user_id) == self.owner(store):
+            store.set_setting("restore:requested", "1")
+            self.send_html(chat, "<b>♻️ Återställning beställd</b>\nInom ungefär 10 minuter lägger jag upp osålda "
+                                 "fynd från de senaste 48 timmarna igen och skriver infotexterna i flikarna på nytt.")
+            return
         if private and self.applicant_message(msg, chat, user_id, store):
             return
         if private and command == "/discord":
@@ -4212,6 +4218,7 @@ class Bot:
                 if not self.dry_run:
                     try:
                         self.remove_unwatched_deals(notifier)
+                        self.maybe_restore(notifier)
                         notifier.prepare_topics(self.topic_names())
                         notifier.post_info(self.info_pages(), locked={"👋 Välkommen", "📖 Start här",
                                                                       str(self.cfg.get("stats_topic") or ""),
@@ -4309,6 +4316,65 @@ class Bot:
         if hour is not None and hour is not False and self.cfg.get("summary_topic"):
             names.append(str(self.cfg["summary_topic"]))
         return names
+
+    def maybe_restore(self, tg: "TelegramNotifier") -> int:
+        """Lägger upp gruppens meddelanden igen om ägaren bett om det (/aterstall) eller restore_messages ändrats."""
+        if not self.store:
+            return 0
+        wanted = str(self.cfg.get("restore_messages") or "")
+        requested = self.store.get_setting("restore:requested")
+        if not requested and (not wanted or self.store.get_setting("restore:done") == wanted):
+            return 0
+        self.store.set_setting("restore:requested", "")
+        if wanted:
+            self.store.set_setting("restore:done", wanted)
+        return self.restore_messages(tg)
+
+    def restore_messages(self, tg: "TelegramNotifier", hours: int = 48, limit: int = 30, pause: float = 3.0) -> int:
+        """Telegram kan inte ångra raderade meddelanden, men boten har sparat texten i det den skickat:
+        infotexterna skrivs igen (nästa post_info) och osålda fynd från de senaste timmarna skickas om – tyst."""
+        chat = str(tg.chat_id)
+        for key, _ in self.store.settings_starting_with(f"info:{chat}:"):
+            self.store.set_setting(key, "")  # infotexterna skrivs igen och fästs
+        rows = self.store.db.execute(
+            "SELECT s.item_id, MIN(s.ts), s.html, s.url, MAX(d.search) FROM sent s LEFT JOIN deals d ON d.item_id = s.item_id "
+            "WHERE s.chat_id = ? AND s.ts >= ? AND s.status IS NULL GROUP BY s.item_id ORDER BY MIN(s.ts) LIMIT ?",
+            (chat, int(time.time()) - hours * 3600, limit)).fetchall()
+        by_name = {s.name: s for s in self.searches}
+        old = {item: [mid for (mid,) in self.store.db.execute(
+            "SELECT message_id FROM sent WHERE chat_id = ? AND item_id = ?", (chat, item))] for item, *_ in rows}
+        sent = 0
+        tg.silent = True
+        try:
+            for n, (item_id, _, html, url, search) in enumerate(rows):
+                parts = [unescape(re.sub(r"<[^>]+>", "", line)) for line in str(html or "").split("\n")]
+                if not parts or not parts[0]:
+                    continue
+                topic = topic_for(by_name[search].tags, self.cfg) if search in by_name else None
+                if n:
+                    time.sleep(pause)  # Telegram tillåter ungefär 20 meddelanden i minuten i en grupp
+                try:
+                    tg.send(Message(parts[0], parts[1:], url, item_id=item_id, topic=topic))
+                except Exception as e:
+                    log.warning("Återställning: kunde inte skicka ett fynd (%s)", type(e).__name__)
+                    continue
+                for message_id in old[item_id]:
+                    self.store.mark_deleted(chat, message_id)  # det gamla inlägget finns inte längre
+                sent += 1
+        finally:
+            tg.silent = False
+        log.info("Återställning: lade upp %d fynd igen och skriver infotexterna på nytt.", sent)
+        owner = tg.fallback_chat
+        if owner:
+            try:
+                tg.send_private(owner, Message("♻️ Återställt", [
+                    f"Jag lade upp {sent} osålda fynd från de senaste {hours} timmarna igen (utan ljud, utan bild) "
+                    "och skrev infotexterna i flikarna på nytt.",
+                    "Meddelanden som medlemmarna skrivit går inte att få tillbaka – Telegram sparar inte raderade "
+                    "meddelanden."], "", buttons=[]))
+            except Exception:
+                pass
+        return sent
 
     def remove_unwatched_deals(self, tg: "TelegramNotifier", limit: int = 100) -> int:
         """Tar bort inlägg med fynd i märken som inte bevakas längre (märket borttaget ur config.yaml)."""
