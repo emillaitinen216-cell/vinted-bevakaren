@@ -1455,6 +1455,17 @@ class FakeBotApi:
         return [payload for m, payload in self.calls if m == method]
 
 
+def telegram_with_members(sent: list, members: set):
+    """Låtsas-Telegram för http_post_json: svarar på getChatMember (med i gruppen eller inte) och sparar
+    allt som skickas i sent."""
+    def post(url, payload, timeout=20):
+        if url.endswith("/getChatMember"):
+            return {"ok": True, "result": {"status": "member" if payload["user_id"] in members else "left"}}
+        sent.append(payload)
+        return {"ok": True, "result": {"message_id": 1}}
+    return post
+
+
 def sold_page(item_id=42):
     return listing_page(item_id) + "\n99:" + plugin("buyer_item_status", {"item_id": str(item_id), "title": "Såld"})
 
@@ -2508,10 +2519,10 @@ class TuneAndFollowTests(unittest.TestCase):
     def test_price_drop_and_sold_are_reported_privately(self):
         self.store.add_follow(7, 42, "Moncler Maya", 1200)
         self.store.add_follow(8, 42, "Moncler Maya", 1200)
+        self.store.add_follow(9, 42, "Moncler Maya", 1200)                # har lämnat gruppen
         self.store.db.execute("UPDATE follows SET checked = 0")
         sent = []
-        with mock.patch.object(vb, "http_post_json", side_effect=lambda url, payload, timeout=20: sent.append(payload) or
-                               {"ok": True, "result": {"message_id": 1}}):
+        with mock.patch.object(vb, "http_post_json", side_effect=telegram_with_members(sent, {7, 8})):
             tg = vb.TelegramNotifier(TOKEN, self.GROUP, store=self.store)
             client = FakeListingClient(listing_page(42, price="900.00"))
             bot = vb.Bot(self.cfg, [], client, self.store, [tg])
@@ -2522,6 +2533,7 @@ class TuneAndFollowTests(unittest.TestCase):
             client.body = sold_page(42)
             self.assertEqual(bot.check_follows(), 2)
         self.assertIn("❌ Annonsen du följer är såld", sent[-1]["text"])
+        self.assertNotIn("9", [p["chat_id"] for p in sent])                # bara medlemmar får besked
         self.assertEqual(self.store.follows(7), [])
 
 
@@ -2607,12 +2619,12 @@ class PrivateWatchTests(unittest.TestCase):
         store.add_watch(7, "Rick Owens", [])
         store.add_watch(8, "Rick Owens", ["l"], max_price=1000)
         store.add_watch(9, "Nudie", [])                                    # finns i gruppen – ingen egen sökning
+        store.add_watch(10, "Rick Owens", [])                              # har lämnat gruppen
         client = FakeClient()
         normal = [item(id=i, brand="Rick Owens", title="Rick Owens hoodie", price=2000, size="M") for i in range(1, 9)]
         client.pages = {1: normal}
         sent = []
-        with mock.patch.object(vb, "http_post_json", side_effect=lambda url, payload, timeout=20: sent.append(payload) or
-                               {"ok": True, "result": {"message_id": 1}}):
+        with mock.patch.object(vb, "http_post_json", side_effect=telegram_with_members(sent, {7, 8, 9})):
             tg = vb.TelegramNotifier(TOKEN, "-1001", store=store)
             bot = vb.Bot(cfg, [make_search(cfg)], client, store, [tg])
             self.assertEqual(bot.check_private_watches(), 0)                  # första gången: bara spara
@@ -2622,7 +2634,8 @@ class PrivateWatchTests(unittest.TestCase):
                                 item(id=21, brand="Rick Owens", title="Rick Owens tee", price=1900, size="L")] + normal}
             self.assertEqual(bot.check_private_watches(), 2)
         texts = [p.get("caption") or p.get("text") for p in sent]
-        self.assertEqual([p["chat_id"] for p in sent], ["7", "8"])           # inget till gruppen
+        self.assertEqual([p["chat_id"] for p in sent], ["7", "8"])           # inget till gruppen, inget till 10
+        self.assertTrue(store.watches_paused(10))                           # pausad tills hen är med igen
         self.assertIn("🔔 Rick Owens – 900 kr", texts[0])
         self.assertIn("kostar runt 2 000 kr på Vinted just nu (55 % under)", texts[0])
         self.assertIn("Din privata bevakning: Rick Owens (L), max 1 000 kr", texts[1])

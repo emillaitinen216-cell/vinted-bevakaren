@@ -4913,6 +4913,9 @@ class Bot:
                 if first:
                     continue  # första gången: bara spara det som redan finns
                 for watch_id, user_id, query, sizes, max_price in groups[key]:
+                    if not tg.is_member(user_id):
+                        self.store.pause_watches(user_id)  # har lämnat gruppen – bara för medlemmar
+                        continue
                     limit = max_price or (median * self.PRIVATE_DEAL if median else None)
                     if not limit:
                         continue
@@ -4963,6 +4966,8 @@ class Bot:
             gone = body is None or bool(listing and listing.sold)
             price = listing.price if listing else None
             for user_id, title, old in people:
+                if not tg.is_member(user_id):
+                    continue  # har lämnat gruppen – bara för medlemmar
                 if gone:
                     msg = Message("❌ Annonsen du följer är såld", [title or "", "Den är borttagen från dina följda annonser."], url)
                 elif price is not None and old is not None and price < old - 0.5:
