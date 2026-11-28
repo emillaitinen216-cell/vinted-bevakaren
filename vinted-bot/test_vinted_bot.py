@@ -2978,6 +2978,26 @@ class JoinRequestTests(unittest.TestCase):
             self.private(5, 7, photo=[{"file_id": "y"}])
         self.assertEqual([p["chat_id"] for m, p in self.sent if m == "copyMessage"], ["-900", str(self.OWNER)])
 
+    def test_old_applications_can_be_listed(self):
+        self.private(1, self.OWNER, "/ansokningar alla")
+        self.assertIn("Inga ansökningar än", self.sent[-1][1]["text"])
+        code = self.store.add_referral_code("discord-7")
+        self.request(2, user=7)
+        self.private(3, 7, code)                                            # 7 använder rabattkod
+        self.press(4, "join:ok:7")
+        self.request(5, user=8)
+        self.press(6, "join:no:8")
+        self.request(7, user=9)                                             # väntar fortfarande
+        self.sent.clear()
+        self.private(8, self.OWNER, "/ansokningar alla")
+        text = self.sent[-1][1]["text"]
+        self.assertIn("de senaste 3 av 3", text)
+        self.assertIn("✅ insläppt 1", text)
+        self.assertIn("(insläppt) 🎟️ halva priset", text)
+        self.assertIn("(nekad)", text)
+        self.assertIn("⏳", text)
+        self.assertNotIn("reply_markup", self.sent[-1][1])                  # bara en lista, inga knappar
+
     def test_discord_command_gives_vip_members_a_link_code(self):
         self.api.members.add(7)
         self.private(1, 7, "/discord")

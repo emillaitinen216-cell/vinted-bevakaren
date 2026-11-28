@@ -1803,6 +1803,14 @@ class Store:
         return self.db.execute("SELECT chat_id, name, status FROM join_requests WHERE user_id = ? ORDER BY ts DESC LIMIT 1",
                                (user_id,)).fetchone()
 
+    def recent_join_requests(self, limit: int = 30) -> list[tuple[int, str, int, str]]:
+        """(användare, namn, när, status) för de senaste ansökningarna, nyast först."""
+        return self.db.execute("SELECT user_id, name, ts, status FROM join_requests ORDER BY ts DESC LIMIT ?",
+                               (limit,)).fetchall()
+
+    def join_request_counts(self) -> dict[str, int]:
+        return dict(self.db.execute("SELECT status, COUNT(*) FROM join_requests GROUP BY status").fetchall())
+
     def pending_join_requests(self) -> list[tuple[int, str, int]]:
         """(användare, namn, när) för ansökningar som väntar, äldst först."""
         return self.db.execute("SELECT user_id, name, ts FROM join_requests WHERE status = 'väntar' ORDER BY ts").fetchall()
@@ -2917,7 +2925,7 @@ class LegitListener:
             return
         if command in ("/ansokningar", "/ansökningar") and str(user_id) == self.owner(store) \
                 and (private or chat not in allowed):  # inte i fyndgruppen – där ser alla medlemmar
-            self.applications_command(chat, private, store)
+            self.applications_command(chat, private, store, parts[1] if len(parts) > 1 else "")
             return
         if private and command in ("/aterstall", "/återställ") and str(user_id) == self.owner(store):
             store.set_setting("restore:requested", "1")
@@ -3067,16 +3075,20 @@ class LegitListener:
                                 getattr(e, "status", type(e).__name__))
         return False
 
-    def applications_command(self, chat: str, private: bool, store: "Store") -> None:
-        """/ansokningar: i en grupp gör det gruppen till ansökningschatt; överallt visas väntande ansökningar."""
-        if not private:
+    def applications_command(self, chat: str, private: bool, store: "Store", arg: str = "") -> None:
+        """/ansokningar: i en grupp gör det gruppen till ansökningschatt; överallt visas väntande ansökningar.
+        /ansokningar alla: de senaste 30 ansökningarna med status."""
+        if fold(arg.strip()) in ("alla", "all", "historik", "gamla"):
+            self.application_history(chat, store)
+            return
+        if not private and store.get_setting("join:admin_chat") != chat:
             store.set_setting("join:admin_chat", chat)
             self.send_html(chat, "<b>📥 Ansökningschatt</b>\nNya ansökningar och skärmdumpar på betalningar kommer hit "
                                  "från och med nu – med knapparna ✅ Släpp in och ❌ Neka. Fynd och bevakningar kommer "
                                  "inte hit. Skriv /ansokningar här när du vill se alla som väntar.")
         pending = store.pending_join_requests()
         if not pending:
-            self.send_html(chat, "📥 Inga ansökningar väntar just nu.")
+            self.send_html(chat, "📥 Inga ansökningar väntar just nu.\nGamla ansökningar: /ansokningar alla")
             return
         lines = [f"<b>📥 {len(pending)} {'ansökan väntar' if len(pending) == 1 else 'ansökningar väntar'}</b>"]
         buttons = []
@@ -3085,7 +3097,27 @@ class LegitListener:
             lines.append(f"• {self.mention(user_id, name)} – {when}")
             buttons.append([{"text": f"✅ Släpp in {name[:20]}", "callback_data": f"join:ok:{user_id}"},
                             {"text": "❌ Neka", "callback_data": f"join:no:{user_id}"}])
+        lines += ["", "Gamla ansökningar: /ansokningar alla"]
         self.send_html(chat, "\n".join(lines), buttons)
+
+    JOIN_ICONS = {"väntar": "⏳", "insläppt": "✅", "nekad": "❌", "borta": "👻"}
+
+    def application_history(self, chat: str, store: "Store") -> None:
+        rows = store.recent_join_requests(30)
+        if not rows:
+            self.send_html(chat, "📥 Inga ansökningar än.")
+            return
+        counts = store.join_request_counts()
+        total = sum(counts.values())
+        lines = [f"<b>📜 Ansökningar – de senaste {len(rows)} av {total}</b>",
+                 " · ".join(f"{self.JOIN_ICONS.get(k, '•')} {k} {n}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1])),
+                 ""]
+        for user_id, name, ts, status in rows:
+            when = datetime.fromtimestamp(ts, STOCKHOLM).strftime("%d/%m %H:%M")
+            discount = " 🎟️ halva priset" if store.get_setting(f"join:discount:{user_id}") else ""
+            lines.append(f"{self.JOIN_ICONS.get(status, '•')} {when} – {self.mention(user_id, name)} ({status}){discount}")
+        lines += ["", "⏳ väntar · ✅ insläppt · ❌ nekad · 👻 drog tillbaka ansökan", "Väntande med knappar: /ansokningar"]
+        self.send_html(chat, "\n".join(lines)[:4096])
 
     def join_request(self, req: dict, store: "Store") -> None:
         """Någon har ansökt via länken: be om skärmdump på betalningen och säg till ägaren."""
