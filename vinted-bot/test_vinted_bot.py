@@ -1009,6 +1009,13 @@ class DiscoverChatTests(unittest.TestCase):
         self.assertEqual(self.discover(friend_start, stranger_group, group_chatter), "-400")
         self.assertEqual(self.welcomed(), ["-400"])
 
+    def test_adding_the_bot_to_a_second_group_keeps_the_deals_where_they_are(self):
+        with self.assertLogs("vinted-bot", "INFO"):
+            self.discover(tg_msg(1, 77, "/start", 77, 100), tg_member(5, -400, "member", 77, 200))
+            admin_group = tg_member(6, -900, "member", 77, 300, title="Ansökningar")   # ägaren skapar en grupp till
+            self.assertEqual(self.discover(admin_group), "-400")
+            self.assertEqual(self.discover(tg_msg(7, -900, "/start", 77, 400, chat_type="group")), "-900")  # /start flyttar
+
     def test_add_remove_readd(self):
         start = tg_msg(1, 77, "/start", 77, 100)
         add1, left = tg_member(2, -400, "member", 77, 200), tg_member(3, -400, "left", 77, 210, old="member")
@@ -2945,6 +2952,31 @@ class JoinRequestTests(unittest.TestCase):
         self.request(5, user=9)
         self.private(6, 9, code)                                            # redan använd av någon annan
         self.assertIn("redan använd", self.sent[-1][1]["text"])
+
+    def test_applications_go_to_their_own_chat(self):
+        admin = {"update_id": 1, "message": {"message_id": 1, "date": 100, "text": "/ansokningar",
+                                             "chat": {"id": -900, "type": "group", "title": "Ansökningar"},
+                                             "from": {"id": self.OWNER}}}
+        self.poll(admin)
+        self.assertEqual(self.store.get_setting("join:admin_chat"), "-900")
+        self.assertIn("Ansökningschatt", self.sent[0][1]["text"])
+        self.assertIn("Inga ansökningar väntar", self.sent[-1][1]["text"])
+        self.sent.clear()
+        self.request(2)
+        (_, to_applicant), (_, notice) = self.sent
+        self.assertEqual((to_applicant["chat_id"], notice["chat_id"]), (7, "-900"))  # inte i ägarens privata chatt
+        self.private(3, 7, photo=[{"file_id": "x"}])
+        self.assertEqual([p["chat_id"] for m, p in self.sent if m == "copyMessage"], ["-900"])
+        self.sent.clear()
+        self.private(4, self.OWNER, "/ansokningar")                           # lista privat också
+        listing = self.sent[-1][1]
+        self.assertIn("1 ansökan väntar", listing["text"])
+        self.assertEqual(listing["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "join:ok:7")
+        self.sent.clear()
+        self.fail["copyMessage"] = "Forbidden: bot was kicked from the group chat"   # boten borttagen därifrån
+        with self.assertLogs("vinted-bot", "WARNING"):
+            self.private(5, 7, photo=[{"file_id": "y"}])
+        self.assertEqual([p["chat_id"] for m, p in self.sent if m == "copyMessage"], ["-900", str(self.OWNER)])
 
     def test_discord_command_gives_vip_members_a_link_code(self):
         self.api.members.add(7)

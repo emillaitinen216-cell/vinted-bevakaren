@@ -1414,6 +1414,11 @@ def discover_telegram_chat(token: str, store: "Store | None", cfg: dict, api=Non
         chat_id = str(event.chat["id"])
         if event.kind == "migrated" and chat_id == target:
             target = event.new_chat_id
+        elif event.kind == "added" and owner and str(event.user_id) == owner and str(target or "").startswith("-") \
+                and chat_id != target:
+            # Fynden går redan till en grupp: en grupp till (t.ex. för ansökningarna) flyttar dem inte.
+            # Vill ägaren flytta fynden skriver hen /start i den nya gruppen.
+            log.info("Telegram: boten lades till i en grupp till – fynden går kvar till samma grupp.")
         elif event.kind in ("switch", "added") and owner and str(event.user_id) == owner:
             moved, target = moved or target != chat_id, chat_id
             if event.chat.get("type") == "private":
@@ -1797,6 +1802,10 @@ class Store:
         """(grupp, namn, status) för personens senaste ansökan."""
         return self.db.execute("SELECT chat_id, name, status FROM join_requests WHERE user_id = ? ORDER BY ts DESC LIMIT 1",
                                (user_id,)).fetchone()
+
+    def pending_join_requests(self) -> list[tuple[int, str, int]]:
+        """(användare, namn, när) för ansökningar som väntar, äldst först."""
+        return self.db.execute("SELECT user_id, name, ts FROM join_requests WHERE status = 'väntar' ORDER BY ts").fetchall()
 
     def set_join_status(self, user_id, chat_id: str, status: str) -> None:
         self.db.execute("UPDATE join_requests SET status = ? WHERE user_id = ? AND chat_id = ?", (status, user_id, chat_id))
@@ -2906,6 +2915,10 @@ class LegitListener:
         if private and command in ("/lank", "/länk", "/betalinfo") and str(user_id) == self.owner(store):
             self.owner_command(command, parts[1] if len(parts) > 1 else "", chat, store)
             return
+        if command in ("/ansokningar", "/ansökningar") and str(user_id) == self.owner(store) \
+                and (private or chat not in allowed):  # inte i fyndgruppen – där ser alla medlemmar
+            self.applications_command(chat, private, store)
+            return
         if private and command in ("/aterstall", "/återställ") and str(user_id) == self.owner(store):
             store.set_setting("restore:requested", "1")
             self.send_html(chat, "<b>♻️ Återställning beställd</b>\nInom ungefär 10 minuter lägger jag upp osålda "
@@ -3037,6 +3050,43 @@ class LegitListener:
                 "När betalningen är kollad släpps du in direkt och får ett meddelande här.",
                 "🎟️ Har du en rabattkod (VIP50-…)? Skriv den här först, så betalar du halva priset."]
 
+    def applications_chat(self, store: "Store") -> str:
+        """Dit ansökningarna skickas: chatten där ägaren skrev /ansokningar, annars ägarens privata chatt."""
+        return store.get_setting("join:admin_chat") or self.owner(store)
+
+    def to_applications(self, store: "Store", method: str, payload: dict) -> bool:
+        """Skickar till ansökningschatten – går det inte (t.ex. boten borttagen därifrån) till ägaren privat."""
+        targets = [c for c in dict.fromkeys([self.applications_chat(store), self.owner(store)]) if c]
+        for target in targets:
+            try:
+                self.tg(method, {**payload, "chat_id": target})
+                return True
+            except (NotifyError, OSError) as e:
+                if target == store.get_setting("join:admin_chat"):
+                    log.warning("Ansökan: kunde inte skriva i ansökningschatten (%s) – skickar till ägaren privat",
+                                getattr(e, "status", type(e).__name__))
+        return False
+
+    def applications_command(self, chat: str, private: bool, store: "Store") -> None:
+        """/ansokningar: i en grupp gör det gruppen till ansökningschatt; överallt visas väntande ansökningar."""
+        if not private:
+            store.set_setting("join:admin_chat", chat)
+            self.send_html(chat, "<b>📥 Ansökningschatt</b>\nNya ansökningar och skärmdumpar på betalningar kommer hit "
+                                 "från och med nu – med knapparna ✅ Släpp in och ❌ Neka. Fynd och bevakningar kommer "
+                                 "inte hit. Skriv /ansokningar här när du vill se alla som väntar.")
+        pending = store.pending_join_requests()
+        if not pending:
+            self.send_html(chat, "📥 Inga ansökningar väntar just nu.")
+            return
+        lines = [f"<b>📥 {len(pending)} {'ansökan väntar' if len(pending) == 1 else 'ansökningar väntar'}</b>"]
+        buttons = []
+        for user_id, name, ts in pending[:20]:
+            when = datetime.fromtimestamp(ts, STOCKHOLM).strftime("%d/%m %H:%M")
+            lines.append(f"• {self.mention(user_id, name)} – {when}")
+            buttons.append([{"text": f"✅ Släpp in {name[:20]}", "callback_data": f"join:ok:{user_id}"},
+                            {"text": "❌ Neka", "callback_data": f"join:no:{user_id}"}])
+        self.send_html(chat, "\n".join(lines), buttons)
+
     def join_request(self, req: dict, store: "Store") -> None:
         """Någon har ansökt via länken: be om skärmdump på betalningen och säg till ägaren."""
         chat = str((req.get("chat") or {}).get("id", ""))
@@ -3052,12 +3102,13 @@ class LegitListener:
         reached = self.send_html(req.get("user_chat_id") or user_id, "\n".join(
             [f"<b>👋 Tack för din ansökan till {title}!</b>", "", "Så här går du med:"] + self.pay_steps(store)))
         log.info("Ny ansökan till gruppen%s", "" if reached else " (kunde inte skriva till personen)")
-        owner = self.owner(store)
-        if owner:
+        if self.owner(store):
             lines = [f"<b>🆕 Ny ansökan</b>", self.mention(user_id, name, str(user.get("username") or ""))]
             lines.append("Jag har bett hen skicka en skärmdump på betalningen – den kommer hit." if reached else
                          "⚠️ Jag kunde inte skriva till hen – skriv själv och be om betalning.")
-            self.send_html(owner, "\n".join(lines), self.join_buttons(user_id))
+            self.to_applications(store, "sendMessage", {
+                "text": "\n".join(lines), "parse_mode": "HTML", "link_preview_options": {"is_disabled": True},
+                "reply_markup": {"inline_keyboard": self.join_buttons(user_id)}})
 
     def applicant_message(self, msg: dict, chat: str, user_id, store: "Store") -> bool:
         """Privat meddelande från någon som väntar på att släppas in. True = hanterat här."""
@@ -3091,15 +3142,10 @@ class LegitListener:
         caption = "\n".join([f"<b>💸 Betalning från</b> {self.mention(user_id, name, str(user.get('username') or ''))}"]
                             + ([f"🎟️ Rabattkod {discount}: <b>halva priset</b> (bjöd in 5 till Discord)"] if discount else [])
                             + ["Släpp in?"])
-        try:
-            if not owner:
-                raise NotifyError(0, "ägaren okänd")
-            self.tg("copyMessage", {"chat_id": owner, "from_chat_id": chat, "message_id": msg.get("message_id"),
-                                    "caption": caption, "parse_mode": "HTML",
-                                    "reply_markup": {"inline_keyboard": self.join_buttons(user_id)}})
-        except (NotifyError, OSError) as e:
-            log.warning("Ansökan: kunde inte skicka skärmdumpen till ägaren (%s)",
-                        getattr(e, "description", type(e).__name__) if not QUIET else getattr(e, "status", "fel"))
+        if not owner or not self.to_applications(store, "copyMessage", {
+                "from_chat_id": chat, "message_id": msg.get("message_id"), "caption": caption, "parse_mode": "HTML",
+                "reply_markup": {"inline_keyboard": self.join_buttons(user_id)}}):
+            log.warning("Ansökan: kunde inte skicka skärmdumpen till ägaren")
             self.send_html(chat, "Något gick fel när skärmdumpen skulle skickas – försök igen om en stund.")
             return True
         self.send_html(chat, "<b>✅ Tack!</b>\nSkärmdumpen är skickad. Du får ett meddelande här när du är insläppt.")

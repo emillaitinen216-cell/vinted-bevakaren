@@ -330,6 +330,11 @@ betalat. Skriv privat till boten (bara ägaren kan):
 - `/lank` – ansökningslänken att dela (`/lank ny` gör en ny). Boten behöver vara admin
   med rätten *Bjuda in användare via länk*.
 
+**📥 Egen chatt för ansökningarna:** skapa en Telegram-grupp bara för dig och boten och skriv
+`/ansokningar` där. Då kommer alla ansökningar och skärmdumpar dit i stället för till din privata
+chatt (där dina egna bevakningar hamnar). `/ansokningar` visar också alla som väntar, med
+knappar. Att lägga till boten i en grupp till flyttar inte fynden – det gör bara `/start` i gruppen.
+
 Den som trycker på länken skickar en ansökan. Boten skriver direkt till personen med
 betalinfon och ber om en skärmdump på betalningen. Skärmdumpen kommer till dig privat med
 knapparna *✅ Släpp in* och *❌ Neka*, och personen får besked. Du får också ett
