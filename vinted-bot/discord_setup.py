@@ -206,8 +206,25 @@ def layout(link: str) -> list[tuple[str, list[tuple[str, str, bool, str]]]]:
     ]
 
 
-def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause: float = 1.0) -> list[str]:
-    """Skapar det som saknas. Returnerar namnen på kanalerna som skapades."""
+BRAND_CATEGORY = "💎 VIP · MÄRKEN"
+MAX_PER_CATEGORY = 50  # Discords gräns för kanaler i en kategori
+
+
+def brand_categories(brands: list[str]) -> list[tuple[str, list[tuple[str, str, str, str]]]]:
+    """En VIP-kanal per märke (bara läsa) – fynden i märket, samma som märkets flik i Telegram.
+    Fler än 50 märken delas upp i flera kategorier, t.ex. "💎 VIP · MÄRKEN A–L"."""
+    rows = list({vb.discord_brand_channel(b): (vb.discord_brand_channel(b), f"{b}-fynden live – samma som i Telegram",
+                                               "vip-ro", "") for b in brands}.values())
+    chunks = [rows[i:i + MAX_PER_CATEGORY] for i in range(0, len(rows), MAX_PER_CATEGORY)]
+    if len(chunks) == 1:
+        return [(BRAND_CATEGORY, chunks[0])]
+    return [(f"{BRAND_CATEGORY} {c[0][0][0].upper()}–{c[-1][0][0].upper()}", c) for c in chunks]
+
+
+def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause: float = 1.0,
+          brands: list[str] = ()) -> list[str]:
+    """Skapar det som saknas. Returnerar namnen på kanalerna som skapades. brands: en VIP-kanal per märke
+    (märkeskanaler för märken som inte längre bevakas tas bort)."""
     raw_api = api
 
     def api(*args, **kwargs):  # lugnt tempo – Discord begränsar hur snabbt kanaler får skapas
@@ -224,14 +241,20 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
     existing = api(token, "GET", f"/guilds/{guild_id}/channels") or []
     categories = {c["name"]: str(c["id"]) for c in existing if c.get("type") == 4}
     channels = {c["name"]: str(c["id"]) for c in existing if c.get("type") == 0}
+    parents = {c["name"]: str(c.get("parent_id") or "") for c in existing if c.get("type") == 0}
     created: list[str] = []
     texts: list[tuple[str, str]] = []
-    for position, (category, rows) in enumerate(layout(link)):
+    by_brand = brand_categories(list(brands)) if brands else []
+    brand_home = {row[0]: category for category, rows in by_brand for row in rows}  # märkeskanal -> kategori
+    for position, (category, rows) in enumerate(layout(link) + by_brand):
         if category not in categories:
             categories[category] = str(api(token, "POST", f"/guilds/{guild_id}/channels",
                                            {"name": category, "type": 4, "position": position})["id"])
         for name, topic, read_only, text in rows:
             if name in channels:
+                if brand_home.get(name) == category and parents.get(name) != categories[category]:
+                    # märket har bytt kategori (t.ex. när märkena delas upp i A–L och M–Ö)
+                    api(token, "PATCH", f"/channels/{channels[name]}", {"parent_id": categories[category]})
                 continue
             payload = {"name": name, "type": 0, "parent_id": categories[category], "topic": topic}
             if read_only in ("vip", "vip-ro"):  # dold för alla utom VIP-rollen (vip-ro: bara läsa)
@@ -261,8 +284,29 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
                                       f"{urllib.parse.quote(emoji)}/@me")
                 except vb.NotifyError:
                     pass
+    remove_old_brand_channels(token, guild_id, existing, by_brand, api)
     automod(token, guild_id, api)
     return created
+
+
+def remove_old_brand_channels(token: str, guild_id: str, existing: list[dict], by_brand: list, api) -> list[str]:
+    """Tar bort märkeskanaler för märken som inte bevakas längre (bara i märkeskategorierna – där skriver
+    bara boten), och märkeskategorier som blivit tomma."""
+    wanted = {row[0] for _, rows in by_brand for row in rows}
+    ours = {str(c["id"]) for c in existing if c.get("type") == 4 and str(c.get("name", "")).startswith(BRAND_CATEGORY)}
+    removed = []
+    for c in existing:
+        if c.get("type") == 0 and str(c.get("parent_id") or "") in ours and c.get("name") not in wanted:
+            api(token, "DELETE", f"/channels/{c['id']}")
+            removed.append(str(c["name"]))
+    keep = {name for name, _ in by_brand}
+    for c in existing:
+        if str(c["id"]) in ours and c.get("name") not in keep:
+            if not any(str(o.get("parent_id") or "") == str(c["id"]) and o.get("name") in wanted for o in existing):
+                api(token, "DELETE", f"/channels/{c['id']}")
+    if removed:
+        print(f"Tog bort {len(removed)} märkeskanaler som inte används längre: {', '.join(removed)}.")
+    return removed
 
 
 def ensure_roles(token: str, guild_id: str, api) -> dict[str, str]:
@@ -353,8 +397,9 @@ def main(argv: list[str] | None = None) -> int:
         print("Lägg in din Discord-bots token som hemligheten DISCORD_BOT_TOKEN först.")
         return 1
     link = os.environ.get("JOIN_LINK", "").strip() or join_link(Path(args.db))
+    cfg, searches = vb.load_config(vb.HERE / "config.yaml")
     try:
-        created = build(token, os.environ.get("DISCORD_GUILD_ID") or None, link)
+        created = build(token, os.environ.get("DISCORD_GUILD_ID") or None, link, brands=vb.brand_topics(searches, cfg))
     except vb.NotifyError as e:
         hint = {401: "Fel token – kopiera en ny under Bot › Reset Token.",
                 403: "Boten saknar rättigheter – bjud in den med rätten Administratör.",

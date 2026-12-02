@@ -343,12 +343,13 @@ class BotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "gammal.db"
             db = sqlite3.connect(path)
-            db.executescript("""
+            now = int(vb.time.time())  # en databas som användes nyss (sökningen körs alltså fortfarande)
+            db.executescript(f"""
                 CREATE TABLE seen (item_id INTEGER PRIMARY KEY, price REAL, first_seen INTEGER, last_seen INTEGER,
                                    notified INTEGER NOT NULL DEFAULT 0);
                 CREATE TABLE searches (name TEXT PRIMARY KEY, initialized INTEGER);
-                INSERT INTO seen VALUES (1, 150, 0, 0, 0);
-                INSERT INTO searches VALUES ('Test', 0);
+                INSERT INTO seen VALUES (1, 150, {now - 7 * 86400}, {now - 600}, 0);
+                INSERT INTO searches VALUES ('Test', {now - 30 * 86400});
             """)
             db.commit()
             db.close()

@@ -147,6 +147,30 @@ topics:
   Skor: [Skor]
   Archive: [Archive]
 
+# En flik per märke också (t.ex. "Moncler", "Stone Island"): varje fynd kommer både i plaggets
+# flik och i märkets – i märkets utan ljud, så att ingen får två notiser för samma fynd. I Discord
+# blir det en kanal per märke för 💎 VIP (kör "Bygg Discord-servern" när märken lagts till).
+brand_topics: true
+
+# Sällsynta märken delar flik i stället för att få en var (märke i en sökning: flikens namn).
+brand_groups:
+  Naked & Famous: Selvedge-denim
+  Samurai: Selvedge-denim
+  Momotaro: Selvedge-denim
+  Iron Heart: Selvedge-denim
+  Pure Blue Japan: Selvedge-denim
+  Oni: Selvedge-denim
+  Japan Blue: Selvedge-denim
+  Studio D'Artisan: Selvedge-denim
+  Sugar Cane: Selvedge-denim
+  The Flat Head: Selvedge-denim
+  Full Count: Selvedge-denim
+  Warehouse: Selvedge-denim
+  RRL: Selvedge-denim
+  Kapital: Selvedge-denim
+  3sixteen: Selvedge-denim
+  Tellason: Selvedge-denim
+
 # "Dagens 5 bästa fynd" (som inte hunnit säljas) skickas en gång om dagen efter den
 # här timmen, svensk tid, i ett eget ämne. false = ingen sammanfattning.
 daily_summary_hour: 20

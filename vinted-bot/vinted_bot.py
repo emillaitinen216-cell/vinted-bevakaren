@@ -34,7 +34,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from html import escape, unescape
 from pathlib import Path
@@ -113,6 +113,8 @@ DEFAULTS: dict = {
     "giveaway": True,                   # veckans giveaway i Discord (#giveaway)
     "giveaway_days": 30,                # vinsten: så många dagars medlemskap (false = för alltid)
     "join_requests": True,              # ansökningslänk: den som ansöker skickar skärmdump på betalningen, ägaren släpper in
+    "brand_topics": False,              # en flik per märke också: varje fynd kommer även där (utan ljud), och i Discord
+    "brand_groups": {},                 # sällsynta märken som delar flik: märke -> flikens namn
     "clean_deal_topics": True,          # fynd-flikarna är bara för fynd: annat tas bort och hänvisas till General/Snack
     "auto_tune": True,                  # boten justerar varje sökings vinstgräns efter hur fynden säljs             # öppen flik där medlemmarna kan prata; false = ingen                # flikarna "👋 Välkommen" och "📖 Start här", som boten skriver och låser              # veckorapport på söndagar, i samma ämne som dagens bästa
 }
@@ -664,6 +666,8 @@ class Message:
     item_id: int | None = None          # satt för fynd – då kan inlägget markeras som sålt senare
     topic: str | None = None            # ämnet i gruppen, om gruppen har Ämnen påslaget
     buttons: list | None = None         # egna knappar i stället för "Öppna på Vinted"
+    silent: bool = False                # utan ljud (kopian i märkesfliken)
+    topic_only: bool = False            # bara i ämnet: finns det inte (än) skickas inget, inte heller i General
 
 
 def topic_for(tags: list[str], cfg: dict) -> str | None:
@@ -946,10 +950,17 @@ class TelegramNotifier:
         self._forum, self._no_topic, self._forum_retry = None, set(), 0.0
         self._members = {}
 
+    MAX_NEW_TOPICS = 10  # nya ämnen per varv – Telegram begränsar takten (märkesflikarna kommer på några varv)
+
     def prepare_topics(self, topics: list[str]) -> None:
         """Skapar gruppens ämnen direkt, så att de syns redan innan första fyndet, och tar bort
         ämnen som boten skapat men som inte längre finns i config.yaml."""
+        new = 0
         for topic in topics:
+            if self.store and not self.store.get_setting(f"topic:{self.chat_id}:{topic}"):
+                if new >= self.MAX_NEW_TOPICS:
+                    continue  # nästa varv (eller när första fyndet i ämnet kommer)
+                new += 1
             self._thread(str(self.chat_id), topic)
             if self._temporary or not self._forum:
                 return  # Telegram svarar inte (nytt försök nästa varv), eller gruppen saknar Ämnen
@@ -1079,11 +1090,13 @@ class TelegramNotifier:
         payload: dict = {"parse_mode": "HTML"}
         if rows:
             payload["reply_markup"] = {"inline_keyboard": rows}
-        if self.silent or self.quiet():
+        if self.silent or self.quiet() or msg.silent:
             payload["disable_notification"] = True
         topic_key = None
         if thread := self._thread(target, msg.topic):
             payload["message_thread_id"], topic_key = thread, f"topic:{target}:{msg.topic}"
+        elif msg.topic_only:
+            return  # ämnet finns inte (än) – hellre inget än en kopia i General
 
         def send(method: str, body: dict) -> dict:
             try:
@@ -1789,6 +1802,12 @@ class Store:
         self.db.executemany("UPDATE seen SET last_seen = ? WHERE item_id = ?", [(now, i) for i in item_ids])
         self.db.commit()
 
+    def unsold_messages(self, chat_id: str, item_id: int) -> list[int]:
+        """Inläggen med annonsen i chatten som inte är markerade som sålda (plaggets och märkets flik)."""
+        return [m for (m,) in self.db.execute(
+            "SELECT message_id FROM sent WHERE chat_id = ? AND item_id = ? AND status IS NULL ORDER BY ts",
+            (chat_id, item_id))]
+
     def record_sent(self, chat_id: str, message_id: int, item_id: int, kind: str, html: str, url: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO sent (chat_id, message_id, item_id, kind, html, url, ts) "
                         "VALUES (?, ?, ?, ?, ?, ?, ?)", (chat_id, message_id, item_id, kind, html, url, int(time.time())))
@@ -2136,8 +2155,9 @@ class Store:
         sold = [r[0] for r in q("SELECT MIN(sold_after) FROM sent WHERE ts >= ? AND status = 'SÅLD' "
                                 "GROUP BY item_id", (since,))]
         claims: dict = {}
-        for (value,) in q("SELECT st.value FROM settings st JOIN sent s ON st.key = "
-                          "'claim:' || s.chat_id || ':' || s.message_id WHERE s.ts >= ? AND st.value != ''", (since,)):
+        for (value,) in q("SELECT value FROM settings WHERE value != '' AND key IN ("
+                          "SELECT 'claim:' || chat_id || ':' || message_id FROM sent WHERE ts >= ? UNION "
+                          "SELECT 'claim:' || chat_id || ':item:' || item_id FROM sent WHERE ts >= ?)", (since, since)):
             who = json.loads(value)
             name, count = claims.get(who.get("id"), (who.get("name") or "Någon", 0))
             claims[who.get("id")] = (name, count + 1)
@@ -2157,6 +2177,15 @@ class Store:
     def is_initialized(self, name: str) -> bool:
         return self.db.execute("SELECT 1 FROM searches WHERE name = ?", (name,)).fetchone() is not None
 
+    def initialized_before(self, name: str, ts: float) -> bool:
+        row = self.db.execute("SELECT initialized FROM searches WHERE name = ?", (name,)).fetchone()
+        return bool(row) and (row[0] or 0) < ts
+
+    def searched_since(self, name: str, ts: float) -> bool:
+        """Har sökningen sett någon annons sedan ts (alltså körts)?"""
+        return self.db.execute("SELECT 1 FROM seen_by WHERE search = ? AND last_seen >= ? LIMIT 1",
+                               (name, int(ts))).fetchone() is not None
+
     def set_initialized(self, name: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO searches VALUES (?, ?)", (name, int(time.time())))
         self.db.commit()
@@ -2167,8 +2196,9 @@ class Store:
         self.db.execute("DELETE FROM seen_by WHERE last_seen < ?", (cutoff,))
         self.db.execute("DELETE FROM sent WHERE ts < ?", (int(time.time()) - 14 * 86400,))
         # "🙋 Jag tar den" på fynd som inte längre finns kvar i sent.
-        self.db.execute("DELETE FROM settings WHERE key LIKE 'claim:%' AND NOT EXISTS (SELECT 1 FROM sent "
-                        "WHERE settings.key = 'claim:' || sent.chat_id || ':' || sent.message_id)")
+        self.db.execute("DELETE FROM settings WHERE key LIKE 'claim:%' AND key NOT IN ("
+                        "SELECT 'claim:' || chat_id || ':' || message_id FROM sent UNION "
+                        "SELECT 'claim:' || chat_id || ':item:' || item_id FROM sent)")
         self.db.commit()
 
 
@@ -2680,9 +2710,46 @@ def welcome_text() -> str:
     ])
 
 
-# Hur märkena visas i listor: sökningarnas märkesnycklar -> namn (None = alias som inte visas för sig).
-BRAND_NAMES = {"Abercrombie": "Abercrombie & Fitch", "Nudie": "Nudie Jeans", "Burberrys": None, "AMI": None,
-               "Maison Martin Margiela": None, "Converse x Rick Owens": None}
+# Hur märkena visas i listor och flikar: sökningarnas märkesnycklar -> namn (alias -> huvudnamnet).
+BRAND_NAMES = {"Abercrombie": "Abercrombie & Fitch", "Nudie": "Nudie Jeans", "Burberrys": "Burberry",
+               "AMI": "Ami Paris", "Maison Martin Margiela": "Maison Margiela", "Converse x Rick Owens": "Rick Owens"}
+
+
+def brand_name(label: str) -> str:
+    """Märkets namn i listor och flikar: "Nudie" -> "Nudie Jeans", "Burberrys" -> "Burberry"."""
+    return BRAND_NAMES.get(label, label)
+
+
+def brand_tab(label: str, cfg: dict) -> str:
+    """Märkesflikens namn: märkets namn, eller en flik som sällsynta märken delar (brand_groups)."""
+    return str((cfg.get("brand_groups") or {}).get(label) or brand_name(label))
+
+
+def fetch_range(search: Search) -> str:
+    """Det som avgör vilka annonser en sökning hämtar: sökord, kategorier och prisspann."""
+    return json.dumps([search.query, sorted(search.catalog_ids), search.price_floor(), search.price_cap()])
+
+
+def deal_brand(search: Search, item_brand: str, cfg: dict) -> str | None:
+    """Märkesfliken ett fynd hör till. None för "övriga märken" i en bred sökning."""
+    rule = search.rule_for(item_brand)
+    if not rule or rule.skip or rule is search.other_brands:
+        return None
+    return brand_tab(rule.label, cfg)
+
+
+def brand_topics(searches: list[Search], cfg: dict) -> list[str]:
+    """Märkesflikarna: en per märke som gruppen bevakar, i bokstavsordning (tom lista om de är avstängda)."""
+    if not cfg.get("brand_topics"):
+        return []
+    taken = {fold(str(t)) for t in cfg.get("topics") or {}}  # en flik som redan heter så används inte två gånger
+    names = {brand_tab(r.label, cfg) for s in searches for r in s.all_rules() if r is not s.other_brands}
+    return sorted((n for n in names if fold(n) not in taken), key=fold)
+
+
+def discord_brand_channel(brand: str) -> str:
+    """Discord-kanalen för ett märke: "C.P. Company" -> "cp-company", "Arc'teryx" -> "arcteryx"."""
+    return re.sub(r"[^a-z0-9]+", "-", fold(brand)).strip("-")[:100] or "märke"
 
 
 def stats_text(rows: list[tuple], searches: list[Search], cfg: dict, today: str) -> str:
@@ -2693,7 +2760,7 @@ def stats_text(rows: list[tuple], searches: list[Search], cfg: dict, today: str)
     for search, brand, profit, status, after in rows:
         rule = by_name[search].rule_for(brand) if search in by_name else None
         label = rule.label if rule and rule.label != "övriga märken" else brand
-        name = {"Burberrys": "Burberry", "AMI": "Ami Paris"}.get(label) or BRAND_NAMES.get(label) or label
+        name = brand_name(label)
         b = brands.setdefault(name, {"deals": 0, "sold": [], "profit": []})
         b["deals"] += 1
         if status == "SÅLD" and after is not None:
@@ -2737,7 +2804,6 @@ def stats_text(rows: list[tuple], searches: list[Search], cfg: dict, today: str)
 
 def guide_text(searches: list[Search], cfg: dict) -> str:
     """Hur gruppen fungerar, med märkeslistan direkt ur config.yaml (uppdateras när den ändras)."""
-    shown = BRAND_NAMES
     topics: dict[str, dict[str, bool]] = {}  # flik -> märke -> söks extra ofta
     for search in searches:
         brands = topics.setdefault(topic_for(search.tags, cfg) or "Övrigt", {})
@@ -2745,7 +2811,7 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
             brands[search.name] = brands.get(search.name, False) or search.hot
             continue
         for rule in search.all_rules():
-            name = shown.get(rule.label, rule.label)
+            name = brand_name(rule.label)
             if name and rule.label != "övriga märken":
                 brands[name] = brands.get(name, False) or search.hot
     brands = [f"<b>{escape(t, quote=False)}:</b> " + escape(", ".join(n + (" ⚡" if hot else "") for n, hot in
@@ -2759,6 +2825,10 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
         "<b>Flikarna</b>",
         "Fynden sorteras i flikar efter typ av plagg. I <b>" + escape(summary) + "</b> kommer dygnets fem bästa "
         "fynd varje kväll kl. " + str(cfg.get("daily_summary_hour") or 20) + ", och på söndagar en veckorapport.",
+    ] + ([
+        "Varje märke har också en egen flik med samma fynd, utan ljud – öppna den för att se bara det märket. "
+        "Vill du ha ljud för ett märke: <code>/bevaka Moncler</code> privat till boten.",
+    ] if cfg.get("brand_topics") else []) + [
         "",
         "<b>Ett fynd</b>",
         "🔥 Märke – pris (≈ +vinst). Vinsten är en uppskattning: vad plagget brukar säljas för, minus pris, "
@@ -3536,7 +3606,7 @@ class LegitListener:
             return False
         if not any(k in msg for k in ("text", "caption", "photo", "video", "sticker", "animation", "document", "voice")):
             return False  # händelser som "gick med i gruppen"
-        names = [str(n) for n in self.cfg.get("topics") or {}]
+        names = [str(n) for n in self.cfg.get("topics") or {}] + brand_topics(self.searches, self.cfg)
         if self.cfg.get("summary_topic"):
             names.append(str(self.cfg["summary_topic"]))
         threads = {int(v) for n in names if (v := store.get_setting(f"topic:{chat}:{n}")) and v.isdigit()}
@@ -3860,13 +3930,17 @@ class LegitListener:
         """"🙋 Jag tar den": första som trycker får fyndet, samma person kan släppa det igen."""
         user = query.get("from") or {}
         name = str(user.get("first_name") or user.get("username") or "Någon")[:20]
-        key = f"claim:{chat}:{msg.get('message_id')}"
-        current = json.loads(store.get_setting(key) or "null")
+        # Gäller annonsen, inte inlägget: samma fynd kan ligga både i plaggets och i märkets flik.
+        item = str(query.get("data") or "").partition(":")[2]
+        key = f"claim:{chat}:item:{item}" if item.isdigit() else f"claim:{chat}:{msg.get('message_id')}"
+        old_key = f"claim:{chat}:{msg.get('message_id')}"  # sparat så före märkesflikarna
+        current = json.loads(store.get_setting(key) or store.get_setting(old_key) or "null")
         if current and current.get("id") != user.get("id"):
             self.answer(query, f"{current.get('name', 'Någon')} har redan tagit den.")
             return
         if current:
             store.set_setting(key, "")
+            store.set_setting(old_key, "")
             label, note = "🙋 Jag tar den", "Du släppte den."
         else:
             store.set_setting(key, json.dumps({"id": user.get("id"), "name": name}, ensure_ascii=False))
@@ -3874,13 +3948,15 @@ class LegitListener:
         self.answer(query, note)
         rows = [[dict(b, text=label) if str(b.get("callback_data", "")).startswith("claim:") else b for b in row]
                 for row in ((msg.get("reply_markup") or {}).get("inline_keyboard") or [])]
-        try:
-            http_post_json(f"https://api.telegram.org/bot{self.token}/editMessageReplyMarkup", {
-                "chat_id": chat, "message_id": msg.get("message_id"), "reply_markup": {"inline_keyboard": rows}})
-        except NotifyError as e:
-            log.warning("Kunde inte uppdatera knappen (%s)", e.description if not QUIET else e.status)
-        except OSError as e:
-            log.warning("Kunde inte nå Telegram (%s)", e)
+        copies = store.unsold_messages(chat, int(item)) if item.isdigit() else []
+        for message_id in dict.fromkeys([msg.get("message_id")] + copies):
+            try:
+                http_post_json(f"https://api.telegram.org/bot{self.token}/editMessageReplyMarkup", {
+                    "chat_id": chat, "message_id": message_id, "reply_markup": {"inline_keyboard": rows}})
+            except NotifyError as e:
+                log.warning("Kunde inte uppdatera knappen (%s)", e.description if not QUIET else e.status)
+            except OSError as e:
+                log.warning("Kunde inte nå Telegram (%s)", e)
 
     def check(self, item_id: int, chat: str, reply_to, user, thread: int | None = None) -> None:
         msg = self.legit_message(item_id, user)
@@ -4357,8 +4433,25 @@ class Bot:
         low, high = self.cfg["delay_between_searches"]
         time.sleep(random.uniform(low, high))
 
+    STALE_AFTER = 86400  # en sökning som inte körts på ett dygn börjar om tyst (t.ex. ett återanvänt namn)
+
+    def fresh_start(self, search: Search) -> str | None:
+        """Ska sökningen bara spara annonserna som redan finns, utan notiser? Första gången, när det som hämtas
+        har ändrats (t.ex. högre maxpris – annars kommer alla äldre annonser i det nya prisspannet på en gång)
+        och när sökningen inte körts på länge. None = kör som vanligt."""
+        if not self.store.is_initialized(search.name):
+            return "första körningen"
+        saved = self.store.get_setting(f"range:{search.name}")
+        if saved:
+            return None if saved == fetch_range(search) else "sökningen har ändrats"
+        since = time.time() - self.STALE_AFTER
+        if self.store.initialized_before(search.name, since) and not self.store.searched_since(search.name, since):
+            return "sökningen har inte körts på länge"
+        return None
+
     def run_search(self, search: Search) -> int:
-        first_run = not self.dry_run and not self.store.is_initialized(search.name)
+        why = None if self.dry_run else self.fresh_start(search)
+        first_run = why is not None
         silent = first_run and not self.cfg["notify_on_first_run"]
         found = 0
         for page in range(1, int(self.cfg["max_pages"]) + 1):
@@ -4406,7 +4499,9 @@ class Bot:
         if first_run:
             self.store.set_initialized(search.name)
             if silent:
-                log.info("%s: första körningen – befintliga annonser sparade, notiser kommer för nya", search.name)
+                log.info("%s: %s – befintliga annonser sparade, notiser kommer för nya", search.name, why)
+        if not self.dry_run:
+            self.store.set_setting(f"range:{search.name}", fetch_range(search))
         return found
 
     def inspect(self, deal: Deal) -> tuple["Listing | None", bool]:
@@ -4446,16 +4541,39 @@ class Bot:
         self.store.log_deal(deal)
         if (self.notifiers or self.queue_undelivered) and not self._deliver(msg):
             self.store.add_pending(msg)  # skickas igen nästa körning
-        if "vip-fynd" not in self._discord_missing:
-            try:  # VIP i Discord får fyndet direkt i #vip-fynd
-                if self.discord_post("vip-fynd", msg) is False and os.environ.get("DISCORD_BOT_TOKEN"):
-                    self._discord_missing.add("vip-fynd")  # ingen sådan kanal – leta inte vid varje fynd
+        brand = self.brand_of(deal)
+        if brand and brand != topic:
+            self.send_brand_copy(msg, brand)
+        for channel in ["vip-fynd"] + ([discord_brand_channel(brand)] if brand else []):
+            if channel in self._discord_missing:
+                continue
+            try:  # VIP i Discord får fyndet direkt i #vip-fynd, och i märkets egen kanal
+                if self.discord_post(channel, msg) is False and os.environ.get("DISCORD_BOT_TOKEN"):
+                    self._discord_missing.add(channel)  # ingen sådan kanal – leta inte vid varje fynd
             except Exception as e:
-                log.warning("Discord: kunde inte skicka fyndet till #vip-fynd (%s)", type(e).__name__)
+                log.warning("Discord: kunde inte skicka fyndet till #%s (%s)", channel if not QUIET else "kanalen",
+                            type(e).__name__)
         try:
             self.notify_watchers(deal, msg)
         except Exception as e:  # bevakningarna får aldrig stoppa sökningarna
             log.warning("Kunde inte skicka bevakningar (%s)", type(e).__name__)
+
+    def brand_of(self, deal: Deal) -> str | None:
+        """Märkesfliken fyndet ska till också, om märkesflikarna är påslagna."""
+        if not self.cfg.get("brand_topics"):
+            return None
+        search = next((s for s in self.searches if s.name == deal.search), None)
+        return deal_brand(search, deal.item.brand, self.cfg) if search else None
+
+    def send_brand_copy(self, msg: Message, brand: str) -> None:
+        """Samma fynd i märkets flik i Telegram, utan ljud – bara om fliken finns (aldrig i General)."""
+        copy = replace(msg, lines=list(msg.lines), topic=brand, silent=True, topic_only=True)
+        for notifier in self.notifiers:
+            if isinstance(notifier, TelegramNotifier):
+                try:
+                    notifier._deliver(copy)
+                except Exception as e:  # kopian får aldrig stoppa något annat
+                    log.warning("Telegram: kunde inte lägga fyndet i märkesfliken (%s)", type(e).__name__)
 
     def notify_watchers(self, deal: Deal, msg: Message) -> int:
         """Skickar fyndet privat till dem som bevakar märket/storleken (/bevaka)."""
@@ -4639,7 +4757,7 @@ class Bot:
         hour = self.cfg.get("daily_summary_hour")
         if hour is not None and hour is not False and self.cfg.get("summary_topic"):
             names.append(str(self.cfg["summary_topic"]))
-        return names
+        return names + [b for b in brand_topics(self.searches, self.cfg) if b not in names]
 
     def maybe_restore(self, tg: "TelegramNotifier") -> int:
         """Lägger upp gruppens meddelanden igen om ägaren bett om det (/aterstall) eller restore_messages ändrats."""

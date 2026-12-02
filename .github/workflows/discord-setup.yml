@@ -15,7 +15,7 @@ permissions:
 jobs:
   bygg:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15 # märkeskanalerna tar en stund att skapa (Discord begränsar takten)
     defaults:
       run:
         working-directory: vinted-bot
