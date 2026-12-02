@@ -1,0 +1,60 @@
+"""Hur gruppens fynd har sålts per sökning och märke (senaste 60 dagarna) – för att hitta märken som inte säljs.
+
+    python export_stats.py vinted_bot.db > stats.json
+
+Används av workflowet Exportera statistik, som krypterar resultatet innan det skrivs i den publika loggen.
+"""
+import json
+import sqlite3
+import statistics
+import sys
+import time
+
+DAY = 86400
+
+
+def summarize(rows: list[tuple]) -> dict:
+    """rows: (vinst, status, sekunder till såld) för fynd som hunnit kollas ett helt dygn."""
+    sold = sorted(r[2] for r in rows if r[1] == "SÅLD" and r[2] is not None)
+    return {
+        "fynd": len(rows),
+        "sålda": len(sold),
+        "sålda_andel": round(len(sold) / len(rows), 2) if rows else None,
+        "borttagna": sum(1 for r in rows if r[1] == "BORTTAGEN"),
+        "median_min_till_såld": round(statistics.median(sold) / 60) if sold else None,
+        "snittvinst": round(statistics.mean(r[0] or 0 for r in rows)) if rows else None,
+    }
+
+
+def main(path: str) -> dict:
+    db = sqlite3.connect(path)
+    now = int(time.time())
+    deals = db.execute(
+        "SELECT d.item_id, d.search, d.brand, MAX(d.profit), MIN(d.ts), "
+        "(SELECT s.status FROM sent s WHERE s.item_id = d.item_id AND s.status IN ('SÅLD', 'BORTTAGEN') "
+        " ORDER BY s.status = 'SÅLD' DESC LIMIT 1), "
+        "(SELECT MIN(s.sold_after) FROM sent s WHERE s.item_id = d.item_id AND s.status = 'SÅLD') "
+        "FROM deals d WHERE d.ts >= ? AND EXISTS (SELECT 1 FROM sent s WHERE s.item_id = d.item_id) "
+        "GROUP BY d.item_id", (now - 60 * DAY,)).fetchall()
+    settled = [d for d in deals if now - d[4] >= DAY + 3600]  # hunnit få alla kollar (upp till ett dygn)
+    by_search: dict[str, list] = {}
+    by_brand: dict[str, list] = {}
+    for _, search, brand, profit, _, status, sold_after in settled:
+        by_search.setdefault(search, []).append((profit, status, sold_after))
+        by_brand.setdefault(brand or "?", []).append((profit, status, sold_after))
+    sales = db.execute("SELECT d.brand, COUNT(*), ROUND(AVG(s.profit)) FROM sales s "
+                       "JOIN deals d ON d.item_id = s.item_id GROUP BY d.brand").fetchall()
+    tune = dict(db.execute("SELECT key, value FROM settings WHERE key LIKE 'tune:%'").fetchall())
+    oldest = min((d[4] for d in deals), default=now)
+    return {
+        "dagar_med_data": round((now - oldest) / DAY, 1),
+        "totalt": summarize([(d[3], d[5], d[6]) for d in settled]),
+        "sökningar": {k: summarize(v) for k, v in sorted(by_search.items())},
+        "märken": {k: summarize(v) for k, v in sorted(by_brand.items()) if len(v) >= 2},
+        "rapporterade_försäljningar": [{"märke": b, "antal": n, "snittvinst": p} for b, n, p in sales],
+        "självjustering": tune,
+    }
+
+
+if __name__ == "__main__":
+    print(json.dumps(main(sys.argv[1]), ensure_ascii=False, indent=1))

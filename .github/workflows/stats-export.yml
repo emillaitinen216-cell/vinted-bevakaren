@@ -1,0 +1,41 @@
+# Exportera statistik: hur gruppens fynd har sålts per märke, för att se vilka märken som inte säljs.
+# Loggen i ett publikt repo syns för alla, så resultatet krypteras med den publika nyckel som ges när
+# workflowet startas – bara den som har den privata nyckeln kan läsa det.
+name: Exportera statistik
+
+on:
+  workflow_dispatch:
+    inputs:
+      pubkey:
+        description: "Publik RSA-nyckel (PEM, base64-kodad) som statistiken krypteras med"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  exportera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # Bara för att läsa databasen – den sparas inte tillbaka härifrån.
+      - uses: actions/cache/restore@v4
+        with:
+          path: vinted-bot/vinted_bot.db
+          key: vinted-db-export-${{ github.run_id }}
+          restore-keys: vinted-db-
+
+      - name: Exportera krypterat
+        env:
+          PUBKEY: ${{ inputs.pubkey }}
+        run: |
+          python3 vinted-bot/export_stats.py vinted-bot/vinted_bot.db > stats.json
+          printf '%s' "$PUBKEY" | base64 -d > pub.pem
+          openssl rand -hex 32 > key.txt
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in stats.json -out stats.enc -pass file:key.txt
+          openssl pkeyutl -encrypt -pubin -inkey pub.pem -in key.txt -out key.enc
+          echo "NYCKEL:$(base64 -w0 key.enc)"
+          echo "DATA:$(base64 -w0 stats.enc)"
+          rm -f stats.json key.txt
