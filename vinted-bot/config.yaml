@@ -201,6 +201,14 @@ join_requests: true
 trial_days: false
 trial_price: 49
 
+# Veckans giveaway i Discord (#giveaway): man trycker 🎉 för att vara med, och varje vän man bjuder in
+# under veckan ger en extra lott (högst 20). Söndagar kl. 20 dras en vinnare som får en engångskod
+# (GRATIS-…) privat – den skrivs till Telegram-boten i ansökan och släpper in vinnaren direkt, utan
+# betalning. Du får också koden. giveaway_days: hur länge det vunna medlemskapet gäller (false = för
+# alltid); dagen innan påminns vinnaren, och sedan tas hen bort om hen inte betalat.
+giveaway: true
+giveaway_days: 30
+
 # Fynd-flikarna är bara för fynd: det medlemmar skriver där tas bort (admins undantagna, och
 # svar på ett fynd med /legit eller /sald). Kommandon besvaras i General i stället, och den som
 # chattat får en vänlig hänvisning i Snack. Kräver att boten får ta bort meddelanden. false = av.

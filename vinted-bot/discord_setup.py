@@ -105,6 +105,16 @@ def layout(link: str) -> list[tuple[str, list[tuple[str, str, bool, str]]]]:
                 "Bryter du mot reglerna kan du bli utkastad.",
             ])),
             ("vip-telegram", "Fynden direkt i mobilen", True, vip_text(link)),
+            ("giveaway", "Veckans giveaway – vinn VIP", True, "\n".join([
+                "🎁 **Veckans giveaway**",
+                "",
+                "Varje vecka lottar vi ut VIP-medlemskap. Tryck 🎉 på veckans giveaway-inlägg här för att vara med.",
+                "📨 Varje vän du bjuder in till servern under veckan ger en extra lott.",
+                "⏰ Dragning söndagar kl. 20. Vinnaren får en kod privat av boten och skriver den när hen ansöker "
+                "till VIP-gruppen – då släpps hen in direkt.",
+                "",
+                "Gratis att vara med – inget köp krävs.",
+            ])),
             ("välj-roller", "Reagera för att få roller", True, "\n".join(
                 ["🎭 **Välj dina roller** – tryck på emojin under det här meddelandet:", ""]
                 + [f"{emoji} – {role.split(' ', 1)[1]}" for emoji, role in vb.REACTION_ROLES.items()]

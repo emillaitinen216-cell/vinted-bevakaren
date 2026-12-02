@@ -1515,6 +1515,10 @@ class GroupFeatureTests(unittest.TestCase):
         self.assertIn("Provveckan är slut", api.made("sendMessage")[-1]["text"])
         self.assertEqual(self.store.membership(7)[1], "slut")
         self.assertEqual(self.store.membership(8)[1], "medlem")                 # fullt medlemskap rörs inte
+        self.store.set_membership(9, self.GROUP, "vinst", 30)                    # vunnet i giveawayen
+        with self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.check_trials(now + 31 * 86400), ["vinst slut"])
+        self.assertIn("Ditt vunna medlemskap är slut", api.made("sendMessage")[-1]["text"])
 
     def test_restore_reposts_unsold_deals_silently_and_rewrites_info_pages(self):
         api = FakeBotApi()
@@ -3032,6 +3036,29 @@ class JoinRequestTests(unittest.TestCase):
         self.request(6, user=7)                                                 # ansöker igen senare
         self.assertTrue(any("Har haft provvecka förut" in p.get("text", "") for _, p in self.sent))
 
+    def test_giveaway_code_lets_the_winner_in_without_paying(self):
+        code = self.store.add_giveaway_code("7", "2026-v49")
+        self.request(1)
+        self.sent.clear()
+        self.private(2, 7, f"jag vann! {code.lower()}")
+        self.assertEqual(self.sent[0], ("approveChatJoinRequest", {"chat_id": self.GROUP, "user_id": 7}))
+        self.assertIn("Grattis – du är insläppt", self.sent[1][1]["text"])
+        self.assertIn("Giveaway-vinst inlöst", self.sent[2][1]["text"])
+        group, plan, expires = self.store.membership(7)
+        self.assertEqual(plan, "vinst")
+        self.assertAlmostEqual(expires - vb.time.time(), 30 * 86400, delta=60)
+        self.assertEqual(self.store.join_request(7)[2], "insläppt")
+        self.request(3, user=8)
+        self.private(4, 8, code)                                                 # redan använd
+        self.assertIn("redan använd", self.sent[-1][1]["text"])
+        self.sent.clear()
+        self.private(5, 9, code)                                                 # har inte ansökt
+        self.assertIn("ansök först", self.sent[-1][1]["text"])
+        self.api.members.add(9)
+        self.listener.members.clear()
+        self.private(6, 9, code)                                                 # redan medlem
+        self.assertIn("ge koden till en vän", self.sent[-1][1]["text"])
+
     def test_old_applications_can_be_listed(self):
         self.private(1, self.OWNER, "/ansokningar alla")
         self.assertIn("Inga ansökningar än", self.sent[-1][1]["text"])
@@ -3168,7 +3195,7 @@ class DiscordSetupTests(unittest.TestCase):
         import discord_setup
         api, calls = self.fake_discord()
         created = discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0)
-        self.assertEqual(created, ["välkommen", "regler", "vip-telegram", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
+        self.assertEqual(created, ["välkommen", "regler", "vip-telegram", "giveaway", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
                                    "mina-vinster", "köp-sälj-byt", "tips", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack"])
         made = {p["name"]: p for m, path, p in calls if m == "POST" and path.endswith("/channels")}
         self.assertEqual(made["regler"]["permission_overwrites"],
@@ -3532,6 +3559,68 @@ class DiscordSetupTests(unittest.TestCase):
         summary = posts["/channels/2/messages"]["description"]
         self.assertIn("**2 fynd** idag med möjlig vinst på totalt **1 400 kr**", summary)
         self.assertIn("Snabbast: Moncler – sålt inom 5 min.", summary)
+
+    def test_weekly_giveaway_starts_draws_a_winner_and_starts_again(self):
+        store, _ = self.store()
+        store.set_setting("join:link:-1001", "https://t.me/+ansok")
+        api, calls = self.fake_discord([{"id": "70", "type": 0, "name": "giveaway"}])
+        reactions = []
+
+        def discord(token, method, path, payload=None, timeout=20):
+            if "/reactions/" in path and method == "GET":
+                calls.append((method, path, payload))
+                return reactions
+            if path == "/guilds/9":
+                return {"owner_id": "1"}
+            if path.startswith("/guilds/9/members/"):
+                if path.endswith("/8"):
+                    raise vb.NotifyError(404, '{"message": "Unknown Member"}')     # har lämnat servern
+                return {"user": {"id": path.rsplit("/", 1)[1]}}
+            if path == "/users/@me/channels":
+                return {"id": "dm" + payload["recipient_id"]}
+            if method == "GET" and "/messages/" in path:
+                return {"content": "🎁 VECKANS GIVEAWAY"}
+            if method in ("PUT", "PATCH", "DELETE") or path.startswith("/channels/dm"):
+                calls.append((method, path, payload))
+                return {"id": "1"}
+            return api(token, method, path, payload, timeout)
+
+        telegram = []
+        tg = vb.TelegramNotifier(TOKEN, "-1001", store=store, fallback_chat="1")
+        bot = vb.Bot(make_cfg(), [], FakeClient(), store, [tg])
+        wednesday = datetime(2026, 12, 2, 12, tzinfo=vb.STOCKHOLM)
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "tok"}), mock.patch.object(vb, "discord_api", discord), \
+                mock.patch.object(vb, "http_post_json", side_effect=telegram_with_members(telegram, set())), \
+                self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.discord_giveaway(wednesday), "ny giveaway startad")
+            first = store.get_setting("giveaway:message")
+            post = [p for m, path, p in calls if m == "POST" and path == "/channels/70/messages"][0]
+            self.assertIn("VECKANS GIVEAWAY: 1 månads VIP-medlemskap", post["content"])
+            self.assertIn("söndag 6/12 kl. 20:00", post["content"])
+            self.assertTrue(any(m == "PUT" and "/reactions/" in path for m, path, _ in calls))   # 🎉 finns redan
+            self.assertIsNone(bot.discord_giveaway(wednesday.replace(hour=13)))                   # pågår
+            store.set_setting("discord:invite:abc", "7:3")                                        # 7 bjöd in 3 i veckan
+            reactions += [{"id": "7", "username": "gabbe"}, {"id": "8", "username": "borta"},
+                          {"id": "1", "username": "ägaren"}, {"id": "42", "username": "boten", "bot": True}]
+            sunday = datetime(2026, 12, 6, 20, 5, tzinfo=vb.STOCKHOLM)
+            self.assertEqual(bot.discord_giveaway(sunday), "dragen (2 med), ny giveaway startad")
+        (code,) = [c for (c,) in store.db.execute("SELECT code FROM giveaway_codes WHERE discord_user = '7'")]
+        dm = [p["content"] for m, path, p in calls if path == "/channels/dm7/messages"][0]
+        self.assertIn(code, dm)
+        self.assertIn("https://t.me/+ansok", dm)
+        winner_post = [p for m, path, p in calls if m == "POST" and path == "/channels/70/messages"][1]
+        self.assertIn("Grattis <@7>", winner_post["content"])
+        self.assertIn("2 var med med totalt 5 lotter", winner_post["content"])        # 7: 1 + 3, 8: 1
+        self.assertIn(("PATCH", f"/channels/70/messages/{first}"), [(m, path) for m, path, _ in calls])
+        owner = [p for p in telegram if p.get("chat_id") == "1"][-1]
+        self.assertIn(code, owner["text"])
+        self.assertNotEqual(store.get_setting("giveaway:message"), first)              # nästa vecka igång
+        self.assertEqual(vb.next_giveaway_draw(sunday), datetime(2026, 12, 13, 20, tzinfo=vb.STOCKHOLM))
+
+    def test_prize_text(self):
+        self.assertEqual(vb.prize_text({"giveaway_days": 30}), "1 månads VIP-medlemskap")
+        self.assertEqual(vb.prize_text({"giveaway_days": 7}), "1 veckas VIP-medlemskap")
+        self.assertEqual(vb.prize_text({"giveaway_days": False}), "ett VIP-medlemskap")
 
     def test_teaser_goes_to_the_sold_channel_with_the_bot(self):
         cfg = make_cfg()

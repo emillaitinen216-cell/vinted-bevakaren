@@ -324,6 +324,15 @@ ansöka igen. Samma person kan bara få provvecka en gång (du ser en varning). 
 `trial_days` och `trial_price`. Boten behöver rätten *Bannlysa användare*. **Avstängd just nu**
 (`trial_days: false`) – sätt t.ex. `trial_days: 7` för att slå på den igen.
 
+**🎁 Veckans giveaway.** I Discord-kanalen #giveaway startar boten varje vecka en giveaway på en
+månads VIP-medlemskap (`giveaway_days`). Man trycker 🎉 för att vara med, och varje vän man bjuder
+in till servern under veckan ger en extra lott (högst 20). Söndagar kl. 20 dras en vinnare bland dem
+som fortfarande är med i servern (inte boten, inte ägaren). Vinnaren får en engångskod (`GRATIS-…`)
+privat, och ägaren får den i Telegram. Skriver vinnaren koden till boten när hen ansöker släpps hen in
+direkt, utan betalning, med ett medlemskap som går ut efter en månad (påminnelse dagen innan, och
+⬆️ Gör till medlem om hen betalar). Är vinnaren redan medlem kan koden ges till en vän. Stängs av med
+`giveaway: false`.
+
 **♻️ Återställ raderade meddelanden.** Telegram kan inte ångra raderade meddelanden, men boten har
 sparat texten i det den skickat. Skriv `/aterstall` privat till boten (eller ändra
 `restore_messages` i `config.yaml`), så lägger den upp osålda fynd från de senaste 48 timmarna igen –

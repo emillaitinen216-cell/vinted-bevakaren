@@ -110,6 +110,8 @@ DEFAULTS: dict = {
     "owner_alarms": True,               # privat larm till ägaren när boten stått still, spärras eller inte hittar fynd
     "trial_days": False,                # provvecka: så många dagar, sedan tas personen bort om hen inte uppgraderat (false = av)
     "trial_price": 49,                  # vad provveckan kostar (visas för den som ansöker)
+    "giveaway": True,                   # veckans giveaway i Discord (#giveaway)
+    "giveaway_days": 30,                # vinsten: så många dagars medlemskap (false = för alltid)
     "join_requests": True,              # ansökningslänk: den som ansöker skickar skärmdump på betalningen, ägaren släpper in
     "clean_deal_topics": True,          # fynd-flikarna är bara för fynd: annat tas bort och hänvisas till General/Snack
     "auto_tune": True,                  # boten justerar varje sökings vinstgräns efter hur fynden säljs             # öppen flik där medlemmarna kan prata; false = ingen                # flikarna "👋 Välkommen" och "📖 Start här", som boten skriver och låser              # veckorapport på söndagar, i samma ämne som dagens bästa
@@ -820,6 +822,30 @@ def discord_role(token: str, guild: str, name: str = DISCORD_VIP_ROLE, api=None)
         if role.get("name") == name:
             return str(role["id"])
     return None
+
+
+GIFT_CODE = re.compile(r"\bGRATIS-[A-Z0-9]{6}\b", re.I)
+
+
+def prize_text(cfg: dict) -> str:
+    """Vad veckans giveaway ger, t.ex. "1 månads VIP-medlemskap"."""
+    days = cfg.get("giveaway_days")
+    if not days:
+        return "ett VIP-medlemskap"
+    days = int(days)
+    if days % 30 == 0:
+        return f"{days // 30} {'månads' if days == 30 else 'månaders'} VIP-medlemskap"
+    if days % 7 == 0:
+        return f"{days // 7} {'veckas' if days == 7 else 'veckors'} VIP-medlemskap"
+    return f"{days} dagars VIP-medlemskap"
+
+
+def next_giveaway_draw(now: datetime) -> datetime:
+    """Nästa söndag kl. 20 (svensk tid) som ligger minst ett dygn bort."""
+    draw = (now + timedelta(days=(6 - now.weekday()) % 7)).replace(hour=20, minute=0, second=0, microsecond=0)
+    if draw - now < timedelta(hours=24):
+        draw += timedelta(days=7)
+    return draw
 
 
 VIP_PREFIX = "💎 "
@@ -1674,6 +1700,9 @@ class Store:
             CREATE TABLE IF NOT EXISTS memberships (
                 user_id INTEGER, chat_id TEXT, plan TEXT, started INTEGER, expires INTEGER,
                 warned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, chat_id));
+            -- Vinster i veckans giveaway: engångskoder som ger medlemskap utan betalning.
+            CREATE TABLE IF NOT EXISTS giveaway_codes (
+                code TEXT PRIMARY KEY, discord_user TEXT, week TEXT, created INTEGER, used_by INTEGER, used_at INTEGER);
             CREATE TABLE IF NOT EXISTS sent (
                 chat_id TEXT, message_id INTEGER, item_id INTEGER, kind TEXT, html TEXT, url TEXT,
                 ts INTEGER, checks INTEGER NOT NULL DEFAULT 0, status TEXT,
@@ -1835,13 +1864,14 @@ class Store:
     def had_trial(self, user_id) -> bool:
         return bool(self.get_setting(f"trial:used:{user_id}"))
 
-    def trials_to_warn(self, now: int, ahead: int = 86400) -> list[tuple[int, str, int]]:
-        return self.db.execute("SELECT user_id, chat_id, expires FROM memberships WHERE plan = 'provvecka' AND warned = 0 "
-                               "AND expires > ? AND expires - ? <= ?", (now, now, ahead)).fetchall()
+    def trials_to_warn(self, now: int, ahead: int = 86400) -> list[tuple[int, str, int, str]]:
+        """Tidsbegränsade medlemskap (provvecka eller vunnet) som går ut inom ahead sekunder."""
+        return self.db.execute("SELECT user_id, chat_id, expires, plan FROM memberships WHERE plan IN ('provvecka', 'vinst') "
+                               "AND warned = 0 AND expires > ? AND expires - ? <= ?", (now, now, ahead)).fetchall()
 
-    def expired_trials(self, now: int) -> list[tuple[int, str]]:
-        return self.db.execute("SELECT user_id, chat_id FROM memberships WHERE plan = 'provvecka' AND expires <= ?",
-                               (now,)).fetchall()
+    def expired_trials(self, now: int) -> list[tuple[int, str, str]]:
+        return self.db.execute("SELECT user_id, chat_id, plan FROM memberships WHERE plan IN ('provvecka', 'vinst') "
+                               "AND expires <= ?", (now,)).fetchall()
 
     def mark_trial_warned(self, user_id: int, chat_id: str) -> None:
         self.db.execute("UPDATE memberships SET warned = 1 WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
@@ -1873,6 +1903,30 @@ class Store:
                 return code
             except sqlite3.IntegrityError:
                 continue  # samma kod fanns redan – slumpa igen
+
+    def add_giveaway_code(self, discord_user: str, week: str) -> str:
+        """Ny engångskod för en giveaway-vinnare, t.ex. GRATIS-K7Q2MX."""
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        while True:
+            code = "GRATIS-" + "".join(random.SystemRandom().choice(alphabet) for _ in range(6))
+            try:
+                self.db.execute("INSERT INTO giveaway_codes (code, discord_user, week, created) VALUES (?, ?, ?, ?)",
+                                (code, discord_user, week, int(time.time())))
+                self.db.commit()
+                return code
+            except sqlite3.IntegrityError:
+                continue
+
+    def redeem_giveaway_code(self, code: str, telegram_user: int) -> bool:
+        """Lös in koden. True om den gäller (oanvänd, eller redan använd av samma person)."""
+        row = self.db.execute("SELECT used_by FROM giveaway_codes WHERE code = ?", (code.upper(),)).fetchone()
+        if not row or (row[0] is not None and row[0] != telegram_user):
+            return False
+        if row[0] is None:
+            self.db.execute("UPDATE giveaway_codes SET used_by = ?, used_at = ? WHERE code = ?",
+                            (telegram_user, int(time.time()), code.upper()))
+            self.db.commit()
+        return True
 
     def redeem_referral_code(self, code: str, telegram_user: int) -> bool:
         """Lös in koden för den här personen. True om den gäller (oanvänd, eller redan hens)."""
@@ -2972,6 +3026,16 @@ class LegitListener:
             return
         if private and self.trial_payment(msg, chat, user_id, store):
             return
+        if private and isinstance(user_id, int) and GIFT_CODE.search(text):
+            if self.is_member(store, user_id):
+                self.send_html(chat, "🎉 Du är redan medlem – ge koden till en vän! Den fungerar för den som ansöker "
+                                     "till gruppen och skriver koden till mig.")
+            else:
+                group = self.group_chat(store)
+                link = store.get_setting(f"join:link:{group}") if group else ""
+                self.send_html(chat, "🎁 För att använda koden: ansök först via länken"
+                               + (f" {escape(link, quote=False)}" if link else "") + " och skriv sedan koden här.")
+            return
         if private and command == "/discord":
             if self.is_member(store, user_id):
                 code = store.discord_link_code(user_id)
@@ -3163,7 +3227,8 @@ class LegitListener:
             plan = ""
             if (membership := store.membership(user_id)) and status == "insläppt":
                 plan = {"provvecka": f" · 🧪 provvecka till {datetime.fromtimestamp(membership[2] or 0, STOCKHOLM):%-d/%-m}",
-                        "slut": " · 🧪 provveckan slut", "medlem": " · ⬆️ medlem"}.get(membership[1], "")
+                        "vinst": f" · 🎁 vinst till {datetime.fromtimestamp(membership[2] or 0, STOCKHOLM):%-d/%-m}",
+                        "slut": " · ⏹ tidsgränsen slut", "medlem": " · ⬆️ medlem"}.get(membership[1], "")
             lines.append(f"{self.JOIN_ICONS.get(status, '•')} {when} – {self.mention(user_id, name)} ({status}){discount}{plan}")
         lines += ["", "⏳ väntar · ✅ insläppt · ❌ nekad · 👻 drog tillbaka ansökan", "Väntande med knappar: /ansokningar"]
         self.send_html(chat, "\n".join(lines)[:4096])
@@ -3208,6 +3273,13 @@ class LegitListener:
         self.last_command[user_id] = now
         image = "photo" in msg or str((msg.get("document") or {}).get("mime_type") or "").startswith(("image/", "application/pdf"))
         if not image:
+            gift = GIFT_CODE.search(str(msg.get("text") or msg.get("caption") or ""))
+            if gift and store.redeem_giveaway_code(gift.group(0), user_id):
+                self.redeem_prize(chat, user_id, group, name, gift.group(0).upper(), store, msg.get("from") or {})
+                return True
+            if gift:
+                self.send_html(chat, "Den giveaway-koden finns inte eller är redan använd av någon annan.")
+                return True
             code = re.search(r"\bVIP50-[A-Z0-9]{6}\b", str(msg.get("text") or msg.get("caption") or ""), re.I)
             if code and store.redeem_referral_code(code.group(0), user_id):
                 store.set_setting(f"join:discount:{user_id}", code.group(0).upper())
@@ -3239,15 +3311,46 @@ class LegitListener:
         self.send_html(chat, "<b>✅ Tack!</b>\nSkärmdumpen är skickad. Du får ett meddelande här när du är insläppt.")
         return True
 
+    def redeem_prize(self, chat: str, user_id: int, group: str, name: str, code: str, store: "Store",
+                     user: dict) -> None:
+        """Giltig giveaway-kod i ansökan: släpp in direkt, utan betalning, och säg till ägaren."""
+        who = self.mention(user_id, name, str(user.get("username") or ""))
+        try:
+            self.tg("approveChatJoinRequest", {"chat_id": group, "user_id": user_id})
+        except (NotifyError, OSError) as e:
+            if "USER_ALREADY_PARTICIPANT" not in str(getattr(e, "description", "")):
+                log.warning("Giveaway: kunde inte släppa in vinnaren automatiskt (%s)", getattr(e, "status", type(e).__name__))
+                self.send_html(chat, "<b>🎁 Koden gäller!</b>\nJag kunde inte släppa in dig automatiskt – ägaren har fått "
+                                     "besked och släpper in dig.")
+                self.to_applications(store, "sendMessage", {
+                    "text": f"<b>🎁 Giveaway-vinst</b>\n{who} har en giltig kod ({code}) men kunde inte släppas in "
+                            "automatiskt. Släpp in?", "parse_mode": "HTML",
+                    "reply_markup": {"inline_keyboard": self.join_buttons(user_id)}})
+                return
+        store.set_join_status(user_id, group, "insläppt")
+        days = self.cfg.get("giveaway_days")
+        expires = store.set_membership(user_id, group, "vinst" if days else "medlem", days or None)
+        until = datetime.fromtimestamp(expires, STOCKHOLM).strftime("%-d/%-m") if expires else ""
+        self.send_html(chat, "\n".join([
+            "<b>🎉 Grattis – du är insläppt!</b>",
+            (f"Ditt vunna medlemskap gäller till <b>{until}</b>. " if until else "")
+            + "Fynden kommer i flikarna – läs gärna fliken Start här först."]
+            + (["Vill du fortsätta efter det: betala för medlemskap och skicka skärmdumpen här."] if until else [])))
+        self.to_applications(store, "sendMessage", {
+            "text": f"<b>🎁 Giveaway-vinst inlöst</b>\n{who} använde koden {code} och släpptes in automatiskt"
+                    + (f" (till {until})." if until else "."), "parse_mode": "HTML"})
+        log.info("Giveaway: en vinnare löste in sin kod och släpptes in")
+
     def trial_payment(self, msg: dict, chat: str, user_id, store: "Store") -> bool:
         """Skärmdump från någon som har provvecka: skickas till ägaren för uppgradering till medlemskap."""
         membership = store.membership(user_id) if isinstance(user_id, int) else None
         image = "photo" in msg or str((msg.get("document") or {}).get("mime_type") or "").startswith(("image/", "application/pdf"))
-        if not membership or membership[1] != "provvecka" or not image:
+        if not membership or membership[1] not in ("provvecka", "vinst") or not image:
             return False
         user = msg.get("from") or {}
         name = str(user.get("first_name") or user.get("username") or "Någon")[:30]
-        caption = "\n".join([f"<b>⬆️ Vill bli medlem efter provveckan</b>",
+        after = "sin giveaway-vinst" if membership[1] == "vinst" else "provveckan"
+        caption = "\n".join([f"<b>⬆️ Vill bli medlem efter {after}</b>",
                              self.mention(user_id, name, str(user.get("username") or "")), "Uppgradera?"])
         ok = self.to_applications(store, "copyMessage", {
             "from_chat_id": chat, "message_id": msg.get("message_id"), "caption": caption, "parse_mode": "HTML",
@@ -3263,18 +3366,18 @@ class LegitListener:
             self.answer(query, "Hittar inget medlemskap.")
             return
         group, plan, _ = membership
-        if action == "upgrade" and plan in ("provvecka", "slut"):
+        if action == "upgrade" and plan in ("provvecka", "vinst", "slut"):
             store.set_membership(user_id, group, "medlem")
             if plan == "slut":  # provveckan hann gå ut: släpp in igen
                 try:
                     self.tg("unbanChatMember", {"chat_id": group, "user_id": user_id, "only_if_banned": True})
                 except (NotifyError, OSError):
                     pass
-            self.send_html(user_id, "<b>✅ Nu är du medlem!</b>\nTack – din provvecka är uppgraderad och går inte ut.")
+            self.send_html(user_id, "<b>✅ Nu är du medlem!</b>\nTack – ditt medlemskap är uppgraderat och går inte ut.")
             label = "⬆️ Uppgraderad till medlem"
         elif action == "keep":
             self.send_html(user_id, "<b>Betalningen godkändes inte.</b>\nHör av dig till ägaren om du tror att det är fel.")
-            label = "❌ Nekad – provveckan gäller som förut"
+            label = "❌ Nekad – medlemskapet gäller som förut"
         else:
             label = "Redan medlem"
         self.answer(query, label)
@@ -3905,7 +4008,7 @@ class DiscordListener:
                     continue
                 if role == "welcome":
                     if message.get("type") == 7:  # "X gick med i servern"
-                        self.welcome(message, channel)
+                        self.welcome(message, channel, store)
                     continue
                 text = str(message.get("content") or "").strip()
                 if not text:
@@ -3917,7 +4020,7 @@ class DiscordListener:
                 self.answer(role, message, text, channel, store)
         return True
 
-    def welcome(self, message: dict, channel: str) -> None:
+    def welcome(self, message: dict, channel: str, store: "Store | None" = None) -> None:
         user = str((message.get("author") or {}).get("id"))
         mentions = {name: self.channels.get(name) for name in ("prischeck", "legit-check")}
         lines = [f"👋 Välkommen <@{user}>!",
@@ -3926,6 +4029,8 @@ class DiscordListener:
             lines.append(f"💰 Prova gratis prischeck i <#{mentions['prischeck']}> – skriv bara ett plagg.")
         if mentions["legit-check"]:
             lines.append(f"🔍 Osäker på om något är äkta? Klistra in Vinted-länken i <#{mentions['legit-check']}>.")
+        if store and self.cfg.get("giveaway", True) and (giveaway := self.channel(store, "giveaway")):
+            lines.append(f"🎁 Var med i veckans giveaway i <#{giveaway}> – vinn VIP!")
         self.api(self.token, "POST", f"/channels/{channel}/messages", {
             "content": "\n".join(lines), "allowed_mentions": {"users": [user]},
             "message_reference": {"message_id": str(message["id"]), "fail_if_not_exists": False}})
@@ -4707,6 +4812,150 @@ class Bot:
             raise
         return True
 
+    def discord_channel_id(self, token: str, name: str) -> str | None:
+        """Id för Discord-kanalen med det namnet (sparas, så att den inte letas upp varje gång)."""
+        key = "discord:channel:" + name
+        channel = self.store.get_setting(key) or discord_channel(token, name, os.environ.get("DISCORD_GUILD_ID"))
+        if channel:
+            self.store.set_setting(key, channel)
+        return channel
+
+    GIVEAWAY_EMOJI = "🎉"
+    GIVEAWAY_BONUS_MAX = 20  # extra lotter för inbjudningar, högst
+
+    def discord_giveaway(self, now: datetime | None = None) -> str | None:
+        """Veckans giveaway i #giveaway: man reagerar med 🎉, varje inbjuden vän under veckan ger en extra lott.
+        På söndag kl. 20 dras en vinnare, som får en engångskod för medlemskap, och en ny giveaway startar."""
+        token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+        if not token or self.dry_run or not self.store or not self.cfg.get("giveaway", True):
+            return None
+        now = now or datetime.now(STOCKHOLM)
+        channel = self.discord_channel_id(token, str(self.cfg.get("discord_giveaway_channel") or "giveaway"))
+        if not channel:
+            if "giveaway" not in self._discord_missing:
+                self._discord_missing.add("giveaway")
+                log.info("Discord-giveaway: ingen kanal #giveaway – kör Bygg Discord-servern.")
+            return None
+        result = []
+        message = self.store.get_setting("giveaway:message")
+        if message and now.timestamp() >= float(self.store.get_setting("giveaway:ends") or 0):
+            result.append(self.draw_giveaway(token, channel, message))
+        if not self.store.get_setting("giveaway:message"):
+            try:
+                self.start_giveaway(token, channel, now)
+            except NotifyError as e:
+                if e.status == 404:
+                    self.store.set_setting("discord:channel:giveaway", "")  # kanalen borttagen – leta igen
+                raise
+            result.append("ny giveaway startad")
+        if result:
+            log.info("Discord-giveaway: %s.", ", ".join(result))
+        return ", ".join(result) or None
+
+    def start_giveaway(self, token: str, channel: str, now: datetime) -> str:
+        draw = next_giveaway_draw(now)
+        text = "\n".join([
+            f"🎁 **VECKANS GIVEAWAY: {prize_text(self.cfg)}**",
+            "",
+            f"Tryck på {self.GIVEAWAY_EMOJI} under det här meddelandet för att vara med.",
+            f"📨 Varje vän du bjuder in till servern den här veckan ger en extra lott (högst {self.GIVEAWAY_BONUS_MAX}).",
+            f"⏰ Dragning **söndag {draw.day}/{draw.month} kl. {draw:%H:%M}**. Vinnaren får en kod privat av boten.",
+            "",
+            "Gratis att vara med – inget köp krävs.",
+        ])
+        msg = discord_api(token, "POST", f"/channels/{channel}/messages", {"content": text, "allowed_mentions": {"parse": []}})
+        for method, path in (("PUT", f"/channels/{channel}/messages/{msg['id']}/reactions/"
+                                     f"{urllib.parse.quote(self.GIVEAWAY_EMOJI)}/@me"),
+                             ("PUT", f"/channels/{channel}/pins/{msg['id']}")):
+            try:
+                discord_api(token, method, path)
+            except NotifyError:
+                pass  # reaktionen och fästningen är bara en hjälp
+        self.store.set_setting("giveaway:message", str(msg["id"]))
+        self.store.set_setting("giveaway:ends", str(int(draw.timestamp())))
+        self.store.set_setting("giveaway:snapshot", json.dumps(invite_counts(self.store)))
+        return str(msg["id"])
+
+    def draw_giveaway(self, token: str, channel: str, message: str) -> str:
+        """Drar en vinnare bland dem som reagerat (viktat med veckans inbjudningar). Dras aldrig två gånger."""
+        users: list[dict] = []
+        after = None
+        while True:  # alla som reagerat, 100 i taget
+            page = discord_api(token, "GET", f"/channels/{channel}/messages/{message}/reactions/"
+                                             f"{urllib.parse.quote(self.GIVEAWAY_EMOJI)}?limit=100"
+                                             + (f"&after={after}" if after else "")) or []
+            users += page
+            if len(page) < 100:
+                break
+            after = page[-1]["id"]
+        guild = discord_guild(token)
+        owner = str((discord_api(token, "GET", f"/guilds/{guild}") or {}).get("owner_id") or "") if guild else ""
+        by_id = {str(u["id"]): u for u in users}
+        names = {i: str(u.get("global_name") or u.get("username") or "Vinnaren") for i, u in by_id.items()}
+        entrants = [i for i, u in by_id.items() if not u.get("bot") and i != owner]  # inte boten, inte ägaren
+        before = json.loads(self.store.get_setting("giveaway:snapshot") or "{}")
+        counts = invite_counts(self.store)
+        tickets = {u: 1 + min(self.GIVEAWAY_BONUS_MAX, max(0, counts.get(u, 0) - int(before.get(u, 0)))) for u in entrants}
+        rng = getattr(self, "rng", None) or random.SystemRandom()
+        pool, winner = dict(tickets), None
+        while pool and guild:
+            pick = rng.choices(list(pool), weights=list(pool.values()))[0]
+            try:
+                discord_api(token, "GET", f"/guilds/{guild}/members/{pick}")
+                winner = pick
+                break
+            except NotifyError as e:
+                if e.status != 404:
+                    raise
+                pool.pop(pick)  # har lämnat servern
+        code = self.store.add_giveaway_code(winner, datetime.now(STOCKHOLM).strftime("%G-v%V")) if winner else None
+        self.store.set_setting("giveaway:message", "")  # klar – samma giveaway dras aldrig två gånger
+        prize, link = prize_text(self.cfg), next((v for _, v in self.store.settings_starting_with("join:link:")), "")
+        dm_ok = False
+        if winner:
+            try:
+                dm = discord_api(token, "POST", "/users/@me/channels", {"recipient_id": winner})
+                discord_api(token, "POST", f"/channels/{dm['id']}/messages", {"content": "\n".join(
+                    [f"🎉 **Grattis – du vann veckans giveaway: {prize}!**",
+                     f"Din kod: `{code}`",
+                     "Ansök till VIP-gruppen i Telegram och skriv koden till boten – då släpps du in direkt, utan att "
+                     "betala." + (f"\n👉 Ansök här: <{link}>" if link else ""),
+                     "Koden fungerar en gång. Är du redan medlem kan du ge den till en vän."])})
+                dm_ok = True
+            except (NotifyError, KeyError, TypeError):
+                pass
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        if tg and tg.fallback_chat:  # ägaren får alltid veta – och koden, ifall vinnaren inte går att nå
+            try:
+                lines = ([f"Vinnare: {names[winner]} (Discord)", f"Kod: {code}"] if winner else ["Ingen var med."])
+                lines.append(f"{len(entrants)} var med med totalt {sum(tickets.values())} lotter.")
+                if winner and not dm_ok:
+                    lines.append("⚠️ Jag kunde inte skicka koden privat till vinnaren – ge den själv.")
+                tg.send_private(tg.fallback_chat, Message("🎁 Veckans giveaway är dragen", lines, "", buttons=[]))
+            except Exception:
+                pass
+        try:
+            if winner:
+                discord_api(token, "POST", f"/channels/{channel}/messages", {
+                    "content": f"🎉 Grattis <@{winner}>! Du vann **{prize}**. "
+                               + ("Kolla dina privata meddelanden från boten." if dm_ok else
+                                  "Skriv till en admin för att få din kod.")
+                               + f"\n{len(entrants)} var med med totalt {sum(tickets.values())} lotter. "
+                                 f"Ny giveaway startar nu – tryck {self.GIVEAWAY_EMOJI} på nästa inlägg!",
+                    "allowed_mentions": {"users": [winner]}})
+            else:
+                discord_api(token, "POST", f"/channels/{channel}/messages", {
+                    "content": f"Ingen var med den här veckan – ny chans nu! Tryck {self.GIVEAWAY_EMOJI} på nästa inlägg."})
+            old = discord_api(token, "GET", f"/channels/{channel}/messages/{message}") or {}
+            discord_api(token, "PATCH", f"/channels/{channel}/messages/{message}", {
+                "content": (str(old.get("content") or "") + "\n\n✅ **Avslutad**"
+                            + (f" – vinnare: <@{winner}>" if winner else ""))[:2000],
+                "allowed_mentions": {"parse": []}})
+            discord_api(token, "DELETE", f"/channels/{channel}/pins/{message}")
+        except NotifyError as e:
+            log.warning("Discord-giveaway: kunde inte meddela vinnaren i kanalen (%s)", e.status)
+        return f"dragen ({len(entrants)} med)" if winner else "dragen (ingen var med)"
+
     def check_trials(self, now: float | None = None) -> list[str]:
         """Provveckor: påminnelse ett dygn innan, och när den gått ut tas personen bort ur gruppen (kan ansöka igen)."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
@@ -4717,9 +4966,10 @@ class Bot:
         group = str(tg.chat_id)
         link = self.store.get_setting(f"join:link:{group}") or ""
         price = money(float(self.cfg.get("trial_price") or 49))
-        for user_id, chat, expires in self.store.trials_to_warn(now):
+        for user_id, chat, expires, plan in self.store.trials_to_warn(now):
+            what = "Ditt vunna medlemskap" if plan == "vinst" else "Din provvecka"
             try:
-                tg.send_private(str(user_id), Message("⏰ Din provvecka slutar i morgon", [
+                tg.send_private(str(user_id), Message(f"⏰ {what} slutar i morgon", [
                     f"Den går ut {datetime.fromtimestamp(expires, STOCKHOLM).strftime('%-d/%-m kl. %H:%M')}.",
                     "Vill du fortsätta få fynden? Betala för medlemskap och skicka en skärmdump på betalningen hit, "
                     "så uppgraderar jag dig innan den går ut."], "", buttons=[]))
@@ -4727,7 +4977,7 @@ class Bot:
                 pass  # personen kan ha stoppat boten – försök inte igen
             self.store.mark_trial_warned(user_id, chat)
             done.append("påminnelse")
-        for user_id, chat in self.store.expired_trials(now):
+        for user_id, chat, plan in self.store.expired_trials(now):
             try:  # "kick": bannlys och häv direkt, så att personen kan ansöka igen
                 http_post_json(f"{tg.api}/banChatMember", {"chat_id": chat, "user_id": user_id})
                 http_post_json(f"{tg.api}/unbanChatMember", {"chat_id": chat, "user_id": user_id, "only_if_banned": True})
@@ -4743,13 +4993,14 @@ class Bot:
                 continue
             self.store.set_membership(user_id, chat, "slut")
             try:
-                tg.send_private(str(user_id), Message("🧪 Provveckan är slut", [
-                    "Hoppas du gillade fynden! Du är inte längre med i gruppen.",
-                    "Vill du fortsätta: ansök igen och välj medlemskap" + (f" – {link}" if link else ".")],
+                tg.send_private(str(user_id), Message(
+                    "🎁 Ditt vunna medlemskap är slut" if plan == "vinst" else "🧪 Provveckan är slut", [
+                        "Hoppas du gillade fynden! Du är inte längre med i gruppen.",
+                        "Vill du fortsätta: ansök igen och betala för medlemskap" + (f" – {link}" if link else ".")],
                     "", buttons=[]))
             except Exception:
                 pass
-            done.append("provvecka slut")
+            done.append("vinst slut" if plan == "vinst" else "provvecka slut")
         if done:
             log.info("Provveckor: %s.", ", ".join(done))
         return done
@@ -5292,7 +5543,8 @@ class Bot:
                              (self.monthly_leaderboard, "månadens topplista"), (self.auto_tune, "självjusteringen"),
                              (self.owner_alarms, "larmen till ägaren"),
                              (self.discord_daily, "Discord-tipset och -sammanfattningen"),
-                             (self.check_trials, "provveckorna")):
+                             (self.check_trials, "provveckorna"),
+                             (self.discord_giveaway, "veckans giveaway")):
             try:
                 report()
             except Exception:
