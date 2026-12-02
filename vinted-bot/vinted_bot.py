@@ -229,6 +229,7 @@ class Search:
     unisex: list[re.Pattern] = field(default_factory=list)
     exclude_exceptions: list[re.Pattern] = field(default_factory=list)
     hot: bool = False                   # toppmärke: körs en extra gång mitt i varvet
+    require: list[str] = field(default_factory=list)  # minst ett måste stå i titeln (t.ex. en skomodell)
 
     def rule_for(self, brand: str) -> BrandRule | None:
         brand_words = words(brand)
@@ -273,6 +274,11 @@ def _num(value, what: str) -> float:
         return float(value)
     except (TypeError, ValueError):
         raise ConfigError(f"{what} måste vara ett tal, fick {value!r}") from None
+
+
+def squash(text: str) -> str:
+    """Utan mellanslag, bindestreck och punkter: "Gel-1130", "gel 1130" och "GEL1130" blir lika."""
+    return re.sub(r"[\s\-_.]+", "", fold(text))
 
 
 def build_search(raw: dict, cfg: dict) -> Search:
@@ -335,6 +341,7 @@ def build_search(raw: dict, cfg: dict) -> Search:
         unisex=[keyword_re(str(k)) for k in cfg.get("unisex_keywords") or []],
         exclude_exceptions=[keyword_re(str(k)) for k in cfg.get("exclude_exceptions") or []],
         hot=bool(raw.get("hot", False)),
+        require=[squash(str(k)) for k in raw.get("require_keywords") or [] if squash(str(k))],
     )
 
 
@@ -599,6 +606,8 @@ def evaluate(item: Item, search: Search, cfg: dict) -> tuple[Deal | None, str]:
     if not rule.min_price <= item.price <= rule.max_price:
         return None, f"pris {item.price:.0f} utanför {rule.min_price:.0f}–{rule.max_price:.0f}"
     text = fold(item.title)
+    if search.require and not any(r in squash(item.title) for r in search.require):
+        return None, "modellnamnet saknas i titeln"
     def mentions(pattern: re.Pattern, text: str = text) -> bool:
         return any(not negated(text, m.start()) for m in pattern.finditer(text))
 
@@ -2495,8 +2504,11 @@ def watch_label(query: str, sizes: list[str], max_price: float | None = None) ->
 
 
 def covered_by_group(query: str, searches: list[Search]) -> bool:
-    """Bevakar gruppen redan märket? Annars söker boten efter det själv (privat bevakning)."""
-    return any((r := s.rule_for(query)) and not r.skip and r is not s.other_brands for s in searches)
+    """Bevakar gruppen redan märket? Annars söker boten efter det själv (privat bevakning).
+    En modellsökning (t.ex. Nike Shox) täcker bara bevakningar som nämner modellen – inte "Nike Dunk"."""
+    q = squash(query)
+    return any((r := s.rule_for(query)) and not r.skip and r is not s.other_brands
+               and (not s.require or any(k in q for k in s.require)) for s in searches)
 
 
 def watch_help(username: str = "") -> Message:
@@ -2602,8 +2614,8 @@ def resell_text() -> str:
         "Du är inte begränsad till märkena i gruppen. Skriv <b>privat till boten</b> (tryck på botens namn → "
         "<b>Starta</b> första gången):",
         "<code>/bevaka Moncler L</code> – ett märke i din storlek (flera: <code>M/L</code>)",
-        "<code>/bevaka Rick Owens max 1500</code> – vilket märke eller plagg som helst, upp till ett maxpris",
-        "<code>/bevaka Salomon XT-6</code> – utan maxpris får du annonser som ligger klart under vanligt pris",
+        "<code>/bevaka Carhartt max 600</code> – vilket märke eller plagg som helst, upp till ett maxpris",
+        "<code>/bevaka Nike Dunk</code> – utan maxpris får du annonser som ligger klart under vanligt pris",
         "<code>/bevakningar</code> – dina bevakningar · <code>/sluta 2</code> – ta bort nr 2",
         "Fynden kommer bara till dig, aldrig i gruppen. Du kan ha 10 bevakningar.",
         "",
@@ -2625,9 +2637,14 @@ def resell_text() -> str:
         "• Har det inte sålts på en vecka: sänk 5–10 % – de som sparat annonsen får ett meddelande.",
         "• Söndag kväll är det flest köpare på Vinted. Skicka paketet inom ett dygn efter köpet.",
         "",
+        "<b>👟 Skor</b>",
+        "• Skor kopieras mest av allt: be om bilder på etiketten inuti skon, sulan och kartongen.",
+        "• Tvätta sulor och snören innan du fotar – rena skor säljs snabbare och dyrare.",
+        "• Skriv EU-storlek och längden i cm. Kartong och extra snören höjer priset.",
+        "",
         "<b>🍂 Tänk på säsongen</b>",
         "Dunjackor och tjocka jackor säljs dyrast oktober–januari – köp gärna på våren och sommaren när de är "
-        "billiga. Jeans, tröjor och skjortor säljs hela året.",
+        "billiga. Kängor säljs bäst på hösten, sneakers på våren. Jeans, tröjor och skjortor säljs hela året.",
         "",
         "<b>⚠️ Undvik</b>",
         "• Betala aldrig utanför Vinted (Swish, länkar i chatten) – då försvinner köparskyddet.",
@@ -2664,7 +2681,8 @@ def welcome_text() -> str:
 
 
 # Hur märkena visas i listor: sökningarnas märkesnycklar -> namn (None = alias som inte visas för sig).
-BRAND_NAMES = {"Abercrombie": "Abercrombie & Fitch", "Nudie": "Nudie Jeans", "Burberrys": None, "AMI": None}
+BRAND_NAMES = {"Abercrombie": "Abercrombie & Fitch", "Nudie": "Nudie Jeans", "Burberrys": None, "AMI": None,
+               "Maison Martin Margiela": None, "Converse x Rick Owens": None}
 
 
 def stats_text(rows: list[tuple], searches: list[Search], cfg: dict, today: str) -> str:
@@ -2723,6 +2741,9 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
     topics: dict[str, dict[str, bool]] = {}  # flik -> märke -> söks extra ofta
     for search in searches:
         brands = topics.setdefault(topic_for(search.tags, cfg) or "Övrigt", {})
+        if search.require:  # en modell, t.ex. "Nike Shox" – inte alla skor från Nike
+            brands[search.name] = brands.get(search.name, False) or search.hot
+            continue
         for rule in search.all_rules():
             name = shown.get(rule.label, rule.label)
             if name and rule.label != "övriga märken":
@@ -2757,7 +2778,7 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
         "",
         "<b>Bevakningar – skriv privat till boten</b>",
         "<code>/bevaka Moncler L</code> – få Moncler i storlek L privat (flera: M/L, bara märke går också)",
-        "<code>/bevaka Rick Owens max 1500</code> – vilket märke som helst: finns det inte i gruppen söker boten "
+        "<code>/bevaka Carhartt max 600</code> – vilket märke som helst: finns det inte i gruppen söker boten "
         "efter det själv och skickar bara till dig (utan maxpris: annonser klart under vanligt pris)",
         "<code>/bevakningar</code> – visa dina bevakningar · <code>/sluta 2</code> – ta bort nr 2 (eller "
         "<code>/sluta alla</code>)",

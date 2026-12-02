@@ -5,20 +5,21 @@ märkesplagg dyker upp så billigt att det går att sälja vidare med vinst.
 
 Färdiga sökningar finns för:
 
-- **Herrjeans:** Nudie Jeans, Replay, Dondup, Diesel, Jacob Cohën, A.P.C., Acne Studios,
-  Tramarossa och Edwin, plus bootcut-, flare-, vintage- och Y2K-sökningar (Levi's 517, Diesel
-  Zatiny, True Religion, Evisu, Rock Revival, Wrangler, Lee …)
+- **Herrjeans:** Nudie Jeans, Replay, Dondup, Diesel, Jacob Cohën och Tramarossa, plus
+  bootcut-, flare-, vintage- och Y2K-sökningar (Levi's, Diesel Zatiny, True Religion, Evisu,
+  Rock Revival …)
 - **Fältjackor:** hela kategorin *Militär- och bruksjackor* (Stone Island,
   C.P. Company, Ralph Lauren, Acne Studios, Barbour, Fjällräven), Barbour och
   "field jacket"/M65
-- **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Fjällräven,
-  Patagonia, J.Lindeberg, Colmar och Moose Knuckles
-- **Jackor och rockar:** Stone Island, C.P. Company, Burberry, Prada, Arc'teryx,
-  Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg,
-  Abercrombie & Fitch och Hollister
+- **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Patagonia och
+  Moose Knuckles
+- **Jackor och rockar:** Stone Island, C.P. Company, Burberry, Arc'teryx, Herno,
+  Ralph Lauren, Woolrich, Patagonia, J.Lindeberg och Hollister
 - **Tröjor, hoodies och skjortor:** Moncler, Acne Studios, C.P. Company, Ami Paris,
-  Stone Island, Burberry, Ralph Lauren, J.Lindeberg, Gucci, Balenciaga,
-  Abercrombie & Fitch och Hollister
+  Stone Island, Burberry, Ralph Lauren, J.Lindeberg, Abercrombie & Fitch och Hollister
+- **Skor:** New Balance 9060, Asics Gel-Kayano 14 och Gel-NYC, Salomon XT-6, Adidas
+  Samba, Nike Shox, Paraboot, Red Wing, Dr. Martens, Rick Owens och Maison Margiela
+- **Archive:** Rick Owens, Maison Margiela och Our Legacy (jackor, tröjor och jeans)
 
 För varje annons räknar boten ut en ungefärlig vinst:
 
@@ -48,7 +49,7 @@ Varje notis får också hashtaggar för märke och kategori, till exempel
 Telegram ser du alla notiser med samma tagg, så att du kan bläddra märke för
 märke. Kategorierna ställs in med `tags` i `config.yaml`.
 
-Märken som ofta kopieras (Moncler, Canada Goose, Stone Island, Gucci …) får
+Märken som ofta kopieras (Moncler, Canada Goose, Stone Island, Rick Owens …) får
 **⚠️ Misstänkt lågt pris** när priset är under `suspicious_below`. Kontrollera
 äktheten innan du köper. Tryck på **🔍 Legitcheck** under ett fynd för att få
 en riskbedömning och en checklista för märket (se
@@ -245,7 +246,7 @@ står det i svaret. Bara fynd-chatten och privata chattar med medlemmar i gruppe
 #### Ämnen, "Jag tar den", sålda fynd och dagens bästa
 
 **Ämnen (en flik per kategori).** Fynden kan sorteras i ämnen som
-*Dunjackor*, *Jackor*, *Jeans* och *Tröjor & skjortor*:
+*Dunjackor*, *Jackor*, *Jeans*, *Tröjor & skjortor*, *Skor* och *Archive*:
 
 1. Tryck på gruppens namn, sedan pennan (*Redigera*), och slå på **Ämnen**.
 2. Gör boten till administratör med rätten **Hantera ämnen** (*Administratörer*
@@ -381,10 +382,12 @@ kopieras har en egen varning. Redan sålda annonser skickas inte alls. Tryck på
 - `/bevaka Moncler` – alla Moncler-fynd
 - `/bevaka Stone Island L` – bara storlek L (flera storlekar: `M/L`)
 - `/bevaka dunjacka` – ord i titeln går också
-- `/bevaka Rick Owens max 1500` – vilket märke som helst, även sådana som gruppen inte
+- `/bevaka Carhartt max 600` – vilket märke som helst, även sådana som gruppen inte
   bevakar. Då söker boten efter märket själv, ungefär var 20:e minut, och skickar nya
   annonser privat – aldrig i gruppen – när de kostar högst maxpriset, eller utan maxpris
   när de ligger minst 40 % under vad märket brukar kosta på Vinted just nu.
+  Skorna bevakas per modell: `/bevaka Nike Shox` ger gruppens fynd, medan
+  `/bevaka Nike Dunk` söker boten efter själv.
 - `/bevakningar` visar dina bevakningar, `/sluta 2` tar bort nummer 2 och
   `/sluta alla` tar bort alla.
 
@@ -524,6 +527,9 @@ Alla sökningar finns i `config.yaml`. Ett exempel:
 - **min_price** hoppar över annonser som är billigare än så. Det är användbart
   för Moncler och Canada Goose, där de allra billigaste nästan alltid är kopior.
 - **sizes:** `[W32, W33, M]` begränsar sökningen till vissa storlekar.
+- **require_keywords:** `[9060]` – minst ett av orden måste stå i titeln. Används för
+  skomodeller, så att sökningen "New Balance 9060" inte tar andra New Balance-skor.
+  Mellanslag och bindestreck spelar ingen roll ("XT-6" = "xt 6" = "XT6").
 - **premium_keywords** höjer säljvärdet när ett ord finns i titeln. Negativa
   värden sänker det.
 - **exclude_keywords** hoppar över annonser vars titel innehåller ordet. Den
@@ -566,7 +572,8 @@ blir notis först när priset ligger bland den billigaste fjärdedelen av
 annonserna, alltså det undre talet i "mitten-50 %". Annonser som är ännu
 billigare har ofta en anledning: slitage, fel modell eller en kopia.
 
-Värdena i `config.yaml` är kalibrerade mot vinted.se i oktober 2026.
+Värdena i `config.yaml` är kalibrerade mot vinted.se i oktober 2026 (skor och
+archive i december 2026).
 
 ### Kategori-ID:n (Herr)
 
@@ -578,6 +585,10 @@ Värdena i `config.yaml` är kalibrerade mot vinted.se i oktober 2026.
 | 2052 | Jackor (alla underkategorier) |
 | 2535 | Militär- och bruksjackor (fält-/M65-jackor) |
 | 2536 | Dunjackor |
+| 79 | Tröjor, hoodies och koftor |
+| 536 | Skjortor |
+| 1231 | Skor |
+| 5 | Hela Herr |
 | 2537 | Quiltade jackor |
 | 1223 | Bomberjackor |
 

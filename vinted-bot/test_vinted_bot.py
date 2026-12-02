@@ -708,6 +708,30 @@ class ConfigFileTests(unittest.TestCase):
             for rule in s.all_rules():
                 self.assertGreater(rule.resale, rule.max_price, f"{s.name}/{rule.label}")
 
+    def test_shipped_shoe_and_archive_searches(self):
+        cfg, searches = vb.load_config(Path(vb.HERE / "config.yaml"))
+        by_name = {s.name: s for s in searches}
+        shoes, archive = by_name["Maison Margiela skor"], by_name["Rick Owens kläder"]
+        self.assertEqual(vb.topic_for(shoes.tags, cfg), "Skor")
+        self.assertEqual(vb.topic_for(archive.tags, cfg), "Archive")
+
+        def check(search, **kw):
+            return vb.evaluate(item(**{"size": "43", "price": 400, "total": 428, **kw}), search, cfg)
+
+        # Margielas sneakermodell heter Replica – den räknas, men en "replica" av något annat gör det inte
+        deal, why = check(shoes, title="Maison Margiela Replica GAT", brand="Maison Margiela")
+        self.assertIsNotNone(deal, why)
+        self.assertTrue(deal.suspicious)                      # så billigt: kolla äktheten
+        self.assertEqual(check(by_name["Nike Shox"], title="Nike Shox TL replica", brand="Nike", price=200, total=218)[1],
+                         "innehåller 'replica'")
+        self.assertEqual(check(shoes, title="Tabi", brand="MM6 Maison Margiela")[1], "märket 'MM6 Maison Margiela' är undantaget (MM6)")
+        self.assertEqual(check(archive, title="Rick Owens style hoodie", brand="Rick Owens")[1], "innehåller 'style'")
+        self.assertIsNotNone(check(archive, title="Rick Owens hoodie", brand="Rick Owens")[0])
+        # Modellsökningarna tar bara modellen: en Nike Dunk är inget Shox-fynd
+        self.assertEqual(check(by_name["Nike Shox"], title="Nike Dunk Low", brand="Nike", price=150, total=165)[1],
+                         "modellnamnet saknas i titeln")
+        self.assertIsNotNone(check(by_name["Salomon XT-6"], title="Salomon XT 6 black", brand="Salomon", price=300, total=323)[0])
+
     def test_dotenv_overrides_old_environment_but_not_with_empty(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"VB_A": "gammal", "VB_B": "behåll"}):
             env = Path(d) / ".env"
@@ -1296,6 +1320,20 @@ class LegitTelegram(FakeTelegram):
         return super().__call__(token, method, params, timeout)
 
 
+class RequireKeywordsTests(unittest.TestCase):
+    def test_model_name_must_be_in_the_title(self):
+        cfg = make_cfg()
+        search = vb.build_search({"name": "Asics 1130", "query": "asics 1130", "catalog": [1231], "max_price": 600,
+                                  "min_profit": 100, "brands": {"Asics": 900}, "require_keywords": ["1130", "Gel-NYC"]}, cfg)
+        ok, _ = vb.evaluate(item(id=1, brand="Asics", title="Asics GEL-1130 silver", price=300), search, cfg)
+        also, _ = vb.evaluate(item(id=2, brand="Asics", title="asics gel nyc 43", price=300), search, cfg)
+        other, why = vb.evaluate(item(id=3, brand="Asics", title="Asics Gel-Contend 4", price=300), search, cfg)
+        self.assertIsNotNone(ok)
+        self.assertIsNotNone(also)
+        self.assertIsNone(other)
+        self.assertEqual(why, "modellnamnet saknas i titeln")
+
+
 class LegitListenerTests(unittest.TestCase):
     GROUP = "-1001"
 
@@ -1614,6 +1652,9 @@ class GroupFeatureTests(unittest.TestCase):
         self.assertIn("Moncler ⚡", text)
         self.assertIn("Stone Island ⚡", text)
         self.assertIn("Abercrombie &amp; Fitch", text)
+        self.assertIn("<b>Skor:</b> Adidas Samba", text)          # modellsökningar visas med modellen
+        self.assertIn("Salomon XT-6", text)
+        self.assertNotIn("Maison Martin Margiela", text)         # alias visas inte för sig
         self.assertNotIn("Burberrys", text)
         self.assertNotIn("Byxor", text)
 
@@ -2642,7 +2683,14 @@ class PrivateWatchTests(unittest.TestCase):
         cfg, searches = vb.load_config(Path(vb.HERE / "config.yaml"))
         self.assertTrue(vb.covered_by_group("Moncler", searches))
         self.assertTrue(vb.covered_by_group("Stone Island", searches))
-        self.assertFalse(vb.covered_by_group("Rick Owens", searches))
+        self.assertFalse(vb.covered_by_group("Carhartt", searches))
+        self.assertTrue(vb.covered_by_group("Rick Owens", searches))
+        # Skorna söks per modell: gruppen täcker Nike Shox, men inte Nike i allmänhet eller Nike Dunk
+        self.assertTrue(vb.covered_by_group("Nike Shox TL", searches))
+        self.assertTrue(vb.covered_by_group("Salomon XT-6", searches))
+        self.assertFalse(vb.covered_by_group("Nike", searches))
+        self.assertFalse(vb.covered_by_group("Nike Dunk", searches))
+        self.assertFalse(vb.covered_by_group("Salomon Speedcross", searches))
 
     def test_unknown_brand_is_searched_and_sent_privately_only(self):
         store = vb.Store(":memory:")

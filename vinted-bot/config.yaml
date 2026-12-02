@@ -77,6 +77,9 @@ exclude_exceptions:
   - kid mohair
   - kid suede
   - kid leather
+  - margiela replica  # Margielas sneakermodell heter Replica – inte en kopia
+  - replica gat
+  - replica gats
 
 # Damplagg som hamnat bland herrkläderna hoppas över – utom när titeln också
 # säger att plagget passar herrar ("herr/dam", "unisex", "homme femme").
@@ -141,6 +144,8 @@ topics:
   Jackor: [Jacka, Fältjacka]
   Jeans: [Jeans, Bootcut]
   Tröjor & skjortor: [Tröja, Skjorta, Hoodie]
+  Skor: [Skor]
+  Archive: [Archive]
 
 # "Dagens 5 bästa fynd" (som inte hunnit säljas) skickas en gång om dagen efter den
 # här timmen, svensk tid, i ett eget ämne. false = ingen sammanfattning.
@@ -241,6 +246,8 @@ auto_tune: true
 #   min_profit    minsta uppskattade vinst för notis
 #   suspicious_below  pris under detta flaggas "kolla äkthet" (vanligt med kopior)
 #   sizes         t.ex. [W32, W33, M] – bara dessa storlekar (valfritt)
+#   require_keywords  t.ex. [9060] – minst ett av orden måste stå i titeln, för skomodeller
+#                 (mellanslag och bindestreck spelar ingen roll: "XT-6" = "xt 6" = "XT6")
 #   premium_keywords / exclude_keywords  läggs till de globala listorna
 #   tags          hashtaggar i notisen, t.ex. [Jeans] → #Jeans (märket blir alltid en hashtagg).
 #                 Tryck på en hashtagg i Telegram för att se alla notiser med den.
@@ -321,29 +328,13 @@ searches:
       "Levi's": 450
       Nudie: 450
       Dondup: 480
-      Wrangler: 430         # bootcut-Wrangler är dyrare än vanliga Wrangler (~470 kr i median)
       Diesel: 400
       Replay: 350
-      Lee: 350
-      Lee Cooper: ignorera  # billigare märke, matchar annars "Lee"
     premium_keywords:
       "517": 100            # Levi's 517 bootcut
       zatiny: 200
 
   # Fler bootcut- och vintagejeans (mätta på vinted.se i november 2026, herrjeans 257).
-  - name: Levi's 517 bootcut
-    query: levis 517
-    catalog: [257]
-    tags: [Jeans, Bootcut]
-    max_price: 260
-    min_profit: 130
-    brands:
-      "Levi's": 450         # median ~500 kr
-    premium_keywords:
-      orange tab: 150
-      made in usa: 150
-      vintage: 50
-
   - name: Flare jeans
     query: flare jeans
     catalog: [257]
@@ -353,9 +344,7 @@ searches:
     brands:
       True Religion: 700    # median ~750 kr
       Diesel: 500
-      Lee: 400              # median ~460 kr
       "Levi's": {resale: 300, max_price: 150}   # median ~330 kr
-      Lee Cooper: ignorera
 
   - name: Vintage jeans
     query: vintage
@@ -367,10 +356,7 @@ searches:
       True Religion: 700
       Rock Revival: 650     # median ~730 kr
       "Levi's": 340         # median ~380 kr
-      Lee: 340
       Diesel: {resale: 300, max_price: 150}
-      Wrangler: {resale: 220, max_price: 100}   # median ~170–200 kr
-      Lee Cooper: ignorera
     premium_keywords:
       big e: 400            # Levi's från före 1971
       501xx: 300
@@ -378,21 +364,6 @@ searches:
       made in usa: 150
       selvedge: 150
       selvage: 150
-
-  - name: Edwin
-    query: edwin
-    catalog: [257]
-    tags: [Jeans]
-    max_price: 230
-    min_profit: 120
-    brands:
-      Edwin: 400            # median ~370 kr, mitten-hälften 230–700 kr; ~15 nya annonser per dygn
-    premium_keywords:
-      selvedge: 200         # japansk selvedge-denim är det som är värt mest
-      selvage: 200
-      red listed: 150
-      ed-55: 100
-      ed-71: 50
 
   - name: Y2K jeans
     query: y2k jeans
@@ -516,17 +487,6 @@ searches:
     premium_keywords:
       right hand: 300
 
-  - name: Fjällräven dun
-    query: fjällräven
-    catalog: [2536, 2051]
-    tags: [Dunjacka]
-    max_price: 750
-    min_profit: 550
-    brands:
-      Fjällräven: 1100      # median ~1 200 kr, undre kvartil ~760 kr
-    premium_keywords:
-      expedition: 300
-
   - name: Patagonia dun
     query: patagonia
     catalog: [2536]
@@ -539,24 +499,6 @@ searches:
       fitz roy: 300
 
   # Nya high end-märken, mätta på vinted.se i november 2026 (nya annonser per dygn och prisnivå).
-  - name: J.Lindeberg dun
-    query: lindeberg
-    catalog: [2536]
-    tags: [Dunjacka]
-    max_price: 700
-    min_profit: 300
-    brands:
-      J.Lindeberg: 950      # median ~1 060 kr, undre kvartil ~500 kr; ~10 nya annonser per dygn
-
-  - name: Colmar dunjackor
-    query: colmar
-    catalog: [1206]
-    tags: [Dunjacka]
-    max_price: 600
-    min_profit: 440
-    brands:
-      Colmar: 900           # median ~1 000 kr, mitten-hälften 600–1 500 kr; ~27 nya annonser per dygn
-
   # ---------------- Fler jackor (Jackor 2052 / Kappor & jackor 1206) ----------------
   #
   # Kalibrerade mot annonspriserna på vinted.se i oktober 2026. "kolla äkthet"-gränsen
@@ -607,20 +549,6 @@ searches:
       made in england: 200
       kensington: 200
       sandringham: 200
-
-  - name: Prada jackor
-    query: prada
-    catalog: [1206]
-    tags: [Jacka]
-    min_price: 600          # billigare än så är nästan alltid kopior
-    max_price: 2160
-    min_profit: 1150
-    suspicious_below: 1200
-    brands:
-      Prada: 2590           # median ~2 880 kr, undre kvartil ~1 700 kr
-    premium_keywords:
-      re-nylon: 200
-      linea rossa: 200
 
   - name: Moose Knuckles
     query: moose knuckles
@@ -704,23 +632,6 @@ searches:
       retro-x: 200
       retro x: 200
       synchilla: 100
-
-  - name: Abercrombie & Fitch jackor
-    query: abercrombie
-    catalog: [2052]
-    tags: [Jacka]
-    max_price: 320
-    min_profit: 170
-    brands:
-      Abercrombie: 450      # "Abercrombie & Fitch"; median ~500 kr, undre kvartil ~250 kr
-      Abercrombie Kids: ignorera
-      Abercrombie & Fitch Kids: ignorera
-    premium_keywords:
-      parka: 100
-      puffer: 100
-      dunjacka: 100
-      puchowa: 100          # polska: dunjacka
-      sherpa: 50
 
   - name: Hollister jackor
     query: hollister
@@ -875,28 +786,6 @@ searches:
 
   # Gucci och Balenciaga kopieras mycket: de billigaste annonserna är nästan alltid kopior,
   # så min_price hoppar över dem och allt under suspicious_below får en varning.
-  - name: Gucci tröjor
-    query: gucci
-    catalog: [79]
-    tags: [Tröja]
-    min_price: 600
-    max_price: 1300
-    min_profit: 420
-    suspicious_below: 1000
-    brands:
-      Gucci: 1700           # median ~1 900 kr, undre kvartil ~900 kr; ~8 nya annonser per dygn
-
-  - name: Balenciaga tröjor
-    query: balenciaga
-    catalog: [79]
-    tags: [Tröja]
-    min_price: 500
-    max_price: 1500
-    min_profit: 510
-    suspicious_below: 1000
-    brands:
-      Balenciaga: 2050      # median ~2 280 kr, undre kvartil ~1 340 kr
-
   # ---------------- Fler jeans ----------------
 
   - name: Jacob Cohën
@@ -909,32 +798,6 @@ searches:
     brands:
       Jacob Cohën: 720      # median ~800 kr, undre kvartil ~550 kr
 
-  - name: A.P.C.
-    query: a.p.c.
-    catalog: [257]
-    tags: [Jeans]
-    max_price: 520
-    min_profit: 150
-    brands:
-      A.P.C.: 630           # median ~700 kr, undre kvartil ~450 kr
-    premium_keywords:
-      selvedge: 100
-      selvage: 100
-
-  - name: Acne Studios jeans och byxor
-    query: acne studios
-    catalog: [257, 34]
-    tags: [Jeans, Byxor]
-    max_price: 300
-    min_profit: 190
-    brands:
-      Acne Studios: 360     # median ~400 kr, undre kvartil ~230 kr
-    premium_keywords:
-      bootcut: 100
-      "1981": 80
-      blå konst: 100
-      vintage: 50
-
   - name: Tramarossa
     query: tramarossa
     catalog: [257]
@@ -943,3 +806,202 @@ searches:
     min_profit: 130
     brands:
       Tramarossa: 450       # median ~500 kr, undre kvartil ~300 kr
+
+  # ---------------- Skor, herr (kategori 1231) ----------------
+  # Mätta på vinted.se i december 2026: utbud per dygn, pris (median och undre kvartil)
+  # och hur många som sparar annonserna. Sneakersökningarna gäller en modell, och
+  # modellnamnet måste stå i titeln (require_keywords). Kopior är vanliga på skor –
+  # "suspicious_below" flaggar misstänkt låga priser.
+
+  - name: New Balance 9060
+    query: new balance 9060
+    catalog: [1231]
+    tags: [Skor]
+    require_keywords: ["9060"]
+    min_price: 150
+    max_price: 650
+    min_profit: 250
+    suspicious_below: 400
+    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
+    brands:
+      New Balance: 790      # median ~890 kr, undre kvartil ~690 kr, ~18 nya per dygn
+
+  - name: Asics Gel-Kayano 14
+    query: asics kayano 14
+    catalog: [1231]
+    tags: [Skor]
+    require_keywords: [kayano 14]
+    min_price: 150
+    max_price: 570
+    min_profit: 180
+    suspicious_below: 300
+    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
+    brands:
+      Asics: 670            # median ~770 kr, undre kvartil ~560 kr
+
+  - name: Asics Gel-NYC
+    query: asics gel nyc
+    catalog: [1231]
+    tags: [Skor]
+    require_keywords: [nyc]
+    min_price: 150
+    max_price: 520
+    min_profit: 170
+    suspicious_below: 280
+    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
+    brands:
+      Asics: 620            # median ~700 kr, undre kvartil ~500 kr
+
+  - name: Salomon XT-6
+    query: salomon xt-6
+    catalog: [1231]
+    tags: [Skor]
+    require_keywords: [xt-6]
+    min_price: 200
+    max_price: 670
+    min_profit: 250
+    suspicious_below: 400
+    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
+    brands:
+      Salomon: 810          # median ~920 kr, undre kvartil ~640 kr
+
+  - name: Adidas Samba
+    query: adidas samba
+    catalog: [1231]
+    tags: [Skor]
+    require_keywords: [samba]
+    min_price: 100
+    max_price: 360
+    min_profit: 180
+    suspicious_below: 180
+    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
+    brands:
+      Adidas: 490           # median ~560 kr, undre kvartil ~350 kr
+    premium_keywords:
+      wales bonner: 800
+
+  - name: Nike Shox
+    query: nike shox
+    catalog: [1231]
+    tags: [Skor]
+    require_keywords: [shox]
+    min_price: 150
+    max_price: 520
+    min_profit: 260
+    suspicious_below: 250
+    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
+    brands:
+      Nike: 540             # median ~610 kr, undre kvartil ~460 kr (Shox TL dyrare)
+    premium_keywords:
+      tl: 150               # Shox TL – många ligger kvar runt 400 kr, så inte mer
+
+  - name: Paraboot
+    query: paraboot
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 400
+    max_price: 1900
+    min_profit: 450
+    suspicious_below: 700
+    brands:
+      Paraboot: 2000        # median ~2 400 kr, undre kvartil ~1 670 kr
+
+  - name: Red Wing
+    query: red wing
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 300
+    max_price: 1250
+    min_profit: 400
+    suspicious_below: 500
+    exclude_keywords: [s1, s1p, s2, s3, robocze, arbetsskor, skyddsskor, safety]  # skyddsskor är billigare
+    brands:
+      Red Wing: 1400        # median ~1 600 kr, undre kvartil ~1 000 kr
+
+  - name: Dr. Martens
+    query: dr martens
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 150
+    max_price: 600
+    min_profit: 290
+    exclude_keywords: [endast kartong, bara kartong, only box, box only]
+    brands:
+      Dr. Martens: 690      # median ~790 kr, undre kvartil ~510 kr, ~30 nya per dygn
+    premium_keywords:
+      made in england: 300
+
+  - name: Rick Owens skor
+    query: rick owens
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 300
+    max_price: 1500
+    min_profit: 600
+    suspicious_below: 700
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]  # "Rick Owens style" är inte äkta
+    brands:
+      Rick Owens: 1600      # median ~1 860 kr, undre kvartil ~1 100 kr (även DRKSHDW)
+      Converse x Rick Owens: {resale: 1000, max_price: 500}
+    premium_keywords:
+      converse: -600        # Converse-samarbetet är billigare, även när märket står som Rick Owens
+      convers: -600
+
+  - name: Maison Margiela skor
+    query: margiela
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 300
+    max_price: 1500
+    min_profit: 700
+    suspicious_below: 800
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
+    brands:
+      Maison Margiela: 1700  # median ~2 000 kr, undre kvartil ~1 440 kr (Replica GAT, Tabi, Future)
+      Maison Martin Margiela: 1700
+      MM6: ignorera
+      Reebok: ignorera      # Reebok-samarbetet är billigare
+    premium_keywords:
+      tabi: 600
+
+  # ---------------- Archive (kläder: jackor 1206, tröjor 79, jeans 257) ----------------
+  # Ett säljvärde för alla plaggen i sökningen – jackorna är oftast värda mer, så de
+  # räknas försiktigt.
+
+  - name: Rick Owens kläder
+    query: rick owens
+    catalog: [1206, 79, 257]
+    tags: [Archive]
+    min_price: 200
+    max_price: 1500
+    min_profit: 550
+    suspicious_below: 600
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
+    brands:
+      Rick Owens: 1600      # median: jackor ~4 000 kr, tröjor ~1 500 kr, jeans ~1 800 kr
+
+  - name: Maison Margiela kläder
+    query: margiela
+    catalog: [1206, 79]
+    tags: [Archive]
+    min_price: 150
+    max_price: 1000
+    min_profit: 350
+    suspicious_below: 400
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
+    brands:
+      Maison Margiela: 1050  # median: tröjor ~1 100 kr, jackor ~2 900 kr
+      Maison Martin Margiela: 1050
+      MM6: ignorera
+      H&M: ignorera         # samarbetet med H&M är billigare
+
+  - name: Our Legacy
+    query: our legacy
+    catalog: [1206, 79, 257]
+    tags: [Archive]
+    min_price: 150
+    max_price: 800
+    min_profit: 280
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
+    brands:
+      Our Legacy: 820       # median: jackor ~1 140 kr, tröjor ~800 kr, jeans ~930 kr
