@@ -297,13 +297,13 @@ searches:
     query: nudie
     catalog: [257]
     tags: [Jeans]
-    max_price: 250
+    max_price: 450          # så att selvage-jeansen kommer med
     min_profit: 180
     brands:
       Nudie: 380            # median ~400 kr, undre kvartil ~300 kr
     premium_keywords:
-      selvage: 100
-      selvedge: 100
+      selvage: 350          # Nudie selvage: median ~1 200 kr (december 2026)
+      selvedge: 350
 
   - name: Replay
     query: replay
@@ -344,7 +344,8 @@ searches:
     catalog: [257]
     tags: [Jeans, Bootcut]
     max_price: 300
-    min_profit: 170
+    min_profit: 160
+    require_keywords: [bootcut, boot cut, flare, flared, dzwony, "517", "527", zatiny, bell bottom, utsvängd, utsvängda, schlag]
     brands:
       True Religion: 800
       Evisu: 900
@@ -426,16 +427,27 @@ searches:
     query: barbour
     catalog: [1206]
     tags: [Jacka]
-    max_price: 650
-    min_profit: 470
+    min_price: 150          # under det är det inte en jacka (fraktannonser m.m.)
+    max_price: 750
+    min_profit: 300         # december 2026: ~115 nya per dygn, median ~990 kr, undre kvartil ~600 kr
     suspicious_below: 200
+    exclude_keywords: [vest, väst, kamizelka, bezrękawnik, gilet, weste, style, styl, w stylu, type, inspo]
     brands:
-      Barbour: 800          # median ~830 kr, undre kvartil ~515 kr
+      Barbour: 650          # quiltade jackor; vaxjackorna får plus nedan
     premium_keywords:
+      wax: 150
+      waxed: 150
+      vaxad: 150
+      vaxjacka: 150
+      woskowana: 150
+      gewachst: 150
       beaufort: 300
-      bedale: 250
-      border: 150
-      made in england: 200
+      bedale: 300
+      border: 250
+      ashby: 200
+      transport: 200
+      international: 200
+      made in england: 150
 
   - name: Field jacket / M65
     query: field jacket
@@ -760,8 +772,8 @@ searches:
     query: ralph lauren
     catalog: [79]
     tags: [Tröja]
-    max_price: 290
-    min_profit: 230
+    max_price: 330
+    min_profit: 210
     suspicious_below: 110
     brands:
       Ralph Lauren: 350     # median ~390 kr, undre kvartil ~250 kr
@@ -774,6 +786,13 @@ searches:
       polo bear: 300
       hand knit: 150
       rrl: 300
+      quarter zip: 200      # Polo Ralph Laurens quarter-zip var Lysts hetaste produkt Q4 2025
+      half zip: 200
+      1/4 zip: 200
+      cable: 200
+      kabel: 200
+      kabelstickad: 200
+      warkocz: 200          # polska: kabelstickat
 
   - name: Abercrombie & Fitch tröjor
     query: abercrombie
@@ -830,6 +849,164 @@ searches:
     min_profit: 130
     brands:
       Tramarossa: 450       # median ~500 kr, undre kvartil ~300 kr
+
+  # ---------------- Populära plagg (research och mätning i december 2026) ----------------
+  # Utbud, pris och hur många som sparar annonserna mättes på vinted.se. Gränserna är satta
+  # så att varje sökning ger ungefär 1–3 fynd per dygn bland de senaste annonserna.
+
+  - name: Selvedge jeans
+    query: selvedge
+    catalog: [257]
+    tags: [Jeans]
+    max_price: 1300         # taket för de japanska märkena – vanliga Levi's måste vara under ~280 kr
+    min_profit: 220
+    require_keywords: [selvedge, selvage, redline]
+    brands:                 # Nudie selvage tas av sökningen Nudie Jeans
+      "Levi's": {resale: 550, max_price: 600}  # Levi's selvedge median ~610 kr; LVC/Big E får plus nedan
+      Naked & Famous: 800
+      Samurai: 1600
+      Momotaro: 1600
+      Iron Heart: 1900
+      Pure Blue Japan: 1400
+      Oni: 1300
+      Japan Blue: 900
+      Studio D'Artisan: 1200
+      Sugar Cane: 1000
+      The Flat Head: 1500
+      Full Count: 1200
+      Warehouse: 1200
+      RRL: 1800
+      Kapital: 1500
+      3sixteen: 900
+      Tellason: 800
+    premium_keywords:
+      lvc: 350              # Levi's Vintage Clothing
+      vintage clothing: 350
+      big e: 350
+      501xx: 250
+      made in japan: 150
+
+  - name: Fårskinnsjackor
+    query: shearling
+    catalog: [1206]
+    tags: [Jacka]
+    min_price: 150
+    max_price: 900
+    min_profit: 450         # vintage fårskinn: median ~1 150 kr, många sparar annonserna
+    resale: 850
+    require_keywords: [shearling, kożuch, fårskinn, sheepskin, lammfell, mouton, b-3, aviator, pilotka]
+    exclude_keywords: [faux, fake, sztuczny, sztuczne, eko, ekoskóra, ekologiczna, teddy, sherpa, imitation, fuskpäls,
+                       polyester, poliester, vegan, dam, damska, women, ladies, kids, vest, väst, kamizelka, bezrękawnik,
+                       gilet, weste]
+    brands:                 # billiga kedjor gör fuskfårskinn
+      Zara: ignorera
+      H&M: ignorera
+      Bershka: ignorera
+      Pull&Bear: ignorera
+      Reserved: ignorera
+      Primark: ignorera
+      SHEIN: ignorera
+      Cropp: ignorera
+      Sinsay: ignorera
+      House: ignorera
+      Jack & Jones: ignorera
+      ASOS: ignorera
+
+  - name: Napapijri Skidoo
+    query: napapijri
+    catalog: [1206]
+    tags: [Jacka]
+    require_keywords: [skidoo, rainforest]
+    max_price: 600
+    min_profit: 250
+    brands:
+      Napapijri: 750        # Napapijri: flest sparade annonser av alla mätta märken
+
+  - name: Carhartt workwear
+    query: carhartt
+    catalog: [1206]
+    tags: [Jacka]
+    require_keywords: [detroit, active, michigan, chore, santa fe, vintage, made in usa, arctic, sherpa, og]
+    exclude_keywords: [bluza, hoodie, sweatshirt, fleece, polar, style, styl, w stylu, type, inspo]
+    max_price: 650
+    min_profit: 280
+    suspicious_below: 200
+    brands:
+      Carhartt: 700         # Detroit/Michigan/Active och vintage, median ~760 kr
+
+  - name: Norrøna
+    query: norrona
+    catalog: [1206]
+    tags: [Jacka]
+    require_keywords: [gore-tex, goretex, falketind, lofoten, trollveggen, svalbard, narvik, lyngen, tamok, recon, dri3,
+                       dri1, down, dun, puchowa, primaloft, parka]
+    max_price: 1400
+    min_profit: 350
+    brands:
+      Norrøna: 1200         # skal- och dunjackor
+    premium_keywords:       # fleece och västar är värda mindre
+      warm1: -550
+      warm2: -450
+      warm3: -350
+      fleece: -550
+      polar: -550
+      bluza: -550
+      vest: -400
+      väst: -400
+      kamizelka: -400
+      bezrękawnik: -400
+      gilet: -400
+
+  - name: The North Face Nuptse
+    query: north face nuptse
+    catalog: [1206]
+    tags: [Dunjacka]
+    require_keywords: [nuptse]
+    exclude_keywords: [naszywka, naszywki, patch, patches, tygmärke]
+    min_price: 250
+    max_price: 850
+    min_profit: 400
+    suspicious_below: 500   # Nuptse kopieras mycket – kolla äktheten
+    brands:
+      The North Face: 1100  # median ~1 280 kr, undre kvartil ~1 000 kr
+    premium_keywords:
+      "1996": 150
+      "800": 100
+      vest: -350
+      väst: -350
+      dunväst: -350
+      dunvest: -350
+      kamizelka: -350
+      bezrękawnik: -350
+      gilet: -350
+
+  - name: Stüssy tröjor
+    query: stussy
+    catalog: [79]
+    tags: [Tröja]
+    max_price: 280
+    min_profit: 160
+    suspicious_below: 120
+    brands:
+      Stüssy: 420           # median ~455 kr
+
+  - name: Patagonia tröjor
+    query: patagonia
+    catalog: [79]
+    tags: [Tröja]
+    max_price: 380
+    min_profit: 180
+    brands:
+      Patagonia: 420
+    premium_keywords:       # fleecen (Synchilla, Retro, Better Sweater) är mest eftersökt
+      synchilla: 150
+      snap-t: 150
+      snap t: 150
+      retro: 150
+      better sweater: 150
+      fleece: 100
+      pile: 100
+      r1: 100
 
   # ---------------- Skor, herr (kategori 1231) ----------------
   # Mätta på vinted.se i december 2026: utbud per dygn, pris (median och undre kvartil)

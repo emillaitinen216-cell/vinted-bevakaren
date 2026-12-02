@@ -5,18 +5,22 @@ märkesplagg dyker upp så billigt att det går att sälja vidare med vinst.
 
 Färdiga sökningar finns för:
 
-- **Herrjeans:** Nudie Jeans, Replay, Dondup, Diesel, Jacob Cohën och Tramarossa, plus
-  bootcut-, flare-, vintage- och Y2K-sökningar (Levi's, Diesel Zatiny, True Religion, Evisu,
-  Rock Revival …)
+- **Herrjeans:** Nudie Jeans (även selvage), Replay, Dondup, Diesel, Jacob Cohën och
+  Tramarossa, plus bootcut-, flare-, vintage- och Y2K-sökningar (Levi's, Diesel Zatiny, True
+  Religion, Evisu, Rock Revival …) och selvedge-jeans (Levi's, Naked & Famous och japanska
+  märken som Momotaro, Samurai och Iron Heart)
 - **Fältjackor:** hela kategorin *Militär- och bruksjackor* (Stone Island,
   C.P. Company, Ralph Lauren, Acne Studios, Barbour, Fjällräven), Barbour och
   "field jacket"/M65
-- **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Patagonia och
-  Moose Knuckles
-- **Jackor och rockar:** Stone Island, C.P. Company, Burberry, Arc'teryx, Herno,
-  Ralph Lauren, Woolrich, Patagonia, J.Lindeberg och Hollister
+- **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Patagonia,
+  Moose Knuckles och The North Face Nuptse
+- **Jackor och rockar:** Barbour (quiltade och vaxjackor), Stone Island, C.P. Company,
+  Burberry, Arc'teryx, Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg, Hollister,
+  Carhartt (Detroit, Michigan, Active och vintage), Napapijri Skidoo, Norrøna (skal och dun)
+  och vintage fårskinnsjackor
 - **Tröjor, hoodies och skjortor:** Moncler, Acne Studios, C.P. Company, Ami Paris,
-  Stone Island, Burberry, Ralph Lauren, J.Lindeberg, Abercrombie & Fitch och Hollister
+  Stone Island, Burberry, Ralph Lauren (även quarter-zip och kabelstickat), J.Lindeberg,
+  Abercrombie & Fitch, Hollister, Stüssy och Patagonia (fleece)
 - **Skor:** New Balance 9060, Asics Gel-Kayano 14 och Gel-NYC, Salomon XT-6, Adidas
   Samba, Nike Shox, Paraboot, Red Wing, Dr. Martens, Rick Owens och Maison Margiela
 - **Archive:** Rick Owens, Maison Margiela och Our Legacy (jackor, tröjor och jeans)
@@ -257,6 +261,15 @@ vilket ämne styrs av `topics` i `config.yaml` (sökningarnas taggar). Utan
 Ämnen, eller utan rätten, kommer fynden i gruppen som vanligt. `/legit` som
 skrivs i ett ämne besvaras i samma ämne.
 
+**Märkesflikar.** Med `brand_topics: true` får varje märke också en egen flik
+(*Moncler*, *Stone Island* …). Varje fynd kommer både i plaggets flik och i
+märkets, i märkets utan ljud, så att ingen får två notiser för samma fynd. Den
+som vill ha ljud för ett visst märke skriver `/bevaka Moncler` privat till boten.
+*🙋 Jag tar den* och *❌ SÅLD* visas i båda flikarna. Boten skapar högst tio nya
+flikar per körning, så det tar några körningar innan alla finns. Ett märke som
+tas bort ur `config.yaml` får sin flik borttagen. Sällsynta märken kan dela flik med
+`brand_groups` – de japanska selvedge-märkena ligger till exempel i fliken *Selvedge-denim*.
+
 **👋 Välkommen och 📖 Start här.** Boten skapar två låsta flikar: en kort
 välkomsttext och en guide till gruppens funktioner, kommandon och märken. Texterna
 fästs och uppdateras av sig själva när märkena i `config.yaml` ändras.
@@ -459,6 +472,11 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   som inte längre är med i Telegram-gruppen.
 - **💎 VIP-förmåner i Discord** (bara för rollen 💎 VIP):
   - **#vip-fynd:** alla fynd live, samma som i Telegram-gruppen.
+  - **💎 VIP · MÄRKEN:** med `brand_topics: true` en kanal per märke (#moncler,
+    #stone-island …) med märkets fynd, samma som märkesflikarna i Telegram. Kör
+    *Bygg Discord-servern* igen när märken läggs till eller tas bort: nya kanaler skapas
+    och kanaler för märken som inte bevakas längre tas bort. Fler än 50 märken delas upp i
+    flera kategorier (Discord tillåter 50 kanaler per kategori).
   - **Obegränsad** prischeck och legitcheck (gratismedlemmar har 3 per dag).
   - **#vip-säljhjälp:** klistra in en Vinted-länk och få en färdig annonstext med prisförslag.
   - **📈 Veckans marknadsrapport** i #vip-snack varje måndag: snabbast sålda märken, flest
@@ -572,8 +590,8 @@ blir notis först när priset ligger bland den billigaste fjärdedelen av
 annonserna, alltså det undre talet i "mitten-50 %". Annonser som är ännu
 billigare har ofta en anledning: slitage, fel modell eller en kopia.
 
-Värdena i `config.yaml` är kalibrerade mot vinted.se i oktober 2026 (skor och
-archive i december 2026).
+Värdena i `config.yaml` är kalibrerade mot vinted.se i oktober 2026 (skor, archive
+och de populära plaggen i december 2026).
 
 ### Kategori-ID:n (Herr)
 

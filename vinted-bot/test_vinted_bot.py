@@ -288,6 +288,31 @@ class BotTests(unittest.TestCase):
         self.assertEqual(len(self.notifier.sent), 1)
         self.assertEqual(self.client.calls[-1], 1)      # inte alla nya → ingen sida 2
 
+    def test_changed_price_range_starts_over_silently(self):
+        self.client.pages = {1: [item(id=1)]}
+        self.bot.run_search(self.search)                          # första körningen
+        wider = make_search(self.cfg, max_price=400)                # högre maxpris: fler äldre annonser hämtas
+        self.client.pages = {1: [item(id=2, price=230, total=250), item(id=1)]}
+        with self.assertLogs("vinted-bot", "INFO") as logs:
+            self.assertEqual(self.bot.run_search(wider), 0)       # de äldre i det nya spannet: inga notiser
+        self.assertIn("sökningen har ändrats", "\n".join(logs.output))
+        self.client.pages = {1: [item(id=3), item(id=2, price=230, total=250), item(id=1)]}
+        self.assertEqual(self.bot.run_search(wider), 1)           # sedan som vanligt
+        self.assertEqual(self.bot.run_search(make_search(self.cfg, max_price=400, min_profit=50)), 0)  # bara vinstgränsen: ingen omstart
+
+    def test_search_that_has_not_run_for_long_starts_over_silently(self):
+        now = [1_000_000_000.0]
+        with mock.patch.object(vb.time, "time", side_effect=lambda: now[0]):
+            self.store.set_initialized(self.search.name)              # ett namn som använts förut
+            now[0] += 30 * 86400
+            self.client.pages = {1: [item(id=1), item(id=4)]}
+            with self.assertLogs("vinted-bot", "INFO") as logs:
+                self.assertEqual(self.bot.run_search(self.search), 0)
+            self.assertIn("inte körts på länge", "\n".join(logs.output))
+            self.client.pages = {1: [item(id=2), item(id=1), item(id=4)]}
+            self.assertEqual(self.bot.run_search(self.search), 1)
+        self.assertEqual(len(self.notifier.sent), 1)
+
     def test_price_drop_renotifies_once(self):
         self.client.pages = {1: [item(id=1, price=210, total=228)]}
         self.bot.run_search(self.search)                # första körningen, tyst
@@ -706,8 +731,33 @@ class ConfigFileTests(unittest.TestCase):
         for s in searches:
             self.assertTrue(s.catalog_ids, s.name)
             self.assertGreater(s.price_cap(), 0, s.name)
+            best_bonus = max([amount for _, _, amount in s.premium if amount > 0], default=0)
             for rule in s.all_rules():
-                self.assertGreater(rule.resale, rule.max_price, f"{s.name}/{rule.label}")
+                # Taket ska ligga under bästa möjliga säljvärde: ny med prislapp och det största plusordet
+                best = rule.resale * max(cfg["condition_multipliers"].values()) + best_bonus
+                self.assertGreater(best, rule.max_price, f"{s.name}/{rule.label}")
+
+    def test_shipped_popular_garment_searches(self):
+        cfg, searches = vb.load_config(Path(vb.HERE / "config.yaml"))
+        by_name = {s.name: s for s in searches}
+
+        def check(name, **kw):
+            return vb.evaluate(item(**{"size": "L", "condition": "Mycket bra", **kw}), by_name[name], cfg)
+
+        deal, why = check("Barbour", title="Barbour Bedale wax jacket", brand="Barbour", price=600, total=638)
+        self.assertIsNotNone(deal, why)                                       # vaxjacka: 650 + 150 + 300
+        self.assertEqual(check("Barbour", title="Barbour gilet", brand="Barbour", price=200, total=218)[1], "innehåller 'gilet'")
+        self.assertIsNone(check("Norrøna", title="Norrøna Falketind Warm1 fleece", brand="Norrøna", price=300, total=323)[0])
+        self.assertIsNotNone(check("Norrøna", title="Norrøna Lofoten Gore-Tex", brand="Norrøna", price=500, total=533)[0])
+        self.assertIsNone(check("Fårskinnsjackor", title="Shearling jacka", brand="Zara", price=200, total=218)[0])
+        self.assertEqual(check("Fårskinnsjackor", title="Faux shearling aviator", brand="Vintage", price=200, total=218)[1],
+                         "innehåller 'faux'")
+        self.assertIsNotNone(check("Fårskinnsjackor", title="Vintage shearling aviator", brand="Vintage", price=200, total=218)[0])
+        self.assertEqual(check("Bootcut herr", title="Levi's 501 vintage", brand="Levi's", price=100, total=113)[1],
+                         "modellnamnet saknas i titeln")                    # "bootcut" bara i beskrivningen
+        # Modellsökningarna täcker bara modellen: /bevaka Carhartt söker boten fortfarande efter själv
+        self.assertFalse(vb.covered_by_group("Carhartt", searches))
+        self.assertTrue(vb.covered_by_group("Carhartt Detroit", searches))
 
     def test_shipped_shoe_and_archive_searches(self):
         cfg, searches = vb.load_config(Path(vb.HERE / "config.yaml"))
@@ -1835,6 +1885,93 @@ class GroupFeatureTests(unittest.TestCase):
         self.assertEqual(click(3, 7, "Emil"), "Du släppte den.")
         self.assertEqual(sent[-1][1]["reply_markup"]["inline_keyboard"][1][0]["text"], "🙋 Jag tar den")
         self.assertIn("Den är din", click(4, 8, "Kalle"))
+
+    def brand_bot(self, api, **cfg):
+        cfg = make_cfg(brand_topics=True, quiet_hours=False, topics={"Jeans": ["Jeans"]}, **cfg)
+        search = make_search(cfg, tags=["Jeans"], brands={"Nudie": 400}, resale=300)
+        return vb.Bot(cfg, [search], FakeClient(), self.store, [self.notifier(api)]), search
+
+    def test_deal_is_copied_silently_to_its_brand_topic(self):
+        api = FakeBotApi()
+        bot, search = self.brand_bot(api)
+        self.assertEqual(bot.topic_names()[-1], "Nudie Jeans")              # "Nudie" visas som Nudie Jeans
+        with mock.patch.object(vb, "QUIET", True):
+            bot.notify(vb.Deal(item(id=42), search.name, resale=400, cost=200, profit=200, roi=1.0), "Jeans")
+            bot.notify(vb.Deal(item(id=43, brand="Lee"), search.name, resale=300, cost=150, profit=150, roi=1.0), "Jeans")
+        sent = api.made("sendMessage")
+        self.assertEqual([(p["message_thread_id"], p.get("disable_notification")) for p in sent],
+                         [(500, None), (501, True), (500, None)])          # Lee ("övriga märken") får ingen flik
+        self.assertEqual([p["name"] for p in api.made("createForumTopic")], ["Jeans", "Nudie Jeans"])
+        rows = self.store.db.execute("SELECT message_id FROM sent WHERE item_id = 42 ORDER BY message_id").fetchall()
+        self.assertEqual(rows, [(100,), (101,)])                         # båda markeras som sålda senare
+
+    def test_at_most_ten_new_topics_per_run(self):
+        api = FakeBotApi()
+        tg = self.notifier(api)
+        names = [f"Märke {n}" for n in range(25)]
+        tg.prepare_topics(names)
+        self.assertEqual(len(api.made("createForumTopic")), 10)
+        tg.new_run()
+        tg.prepare_topics(names)
+        tg.new_run()
+        tg.prepare_topics(names)
+        self.assertEqual([p["name"] for p in api.made("createForumTopic")], names)   # alla, i ordning, på tre varv
+
+    def test_no_brand_copy_without_topics(self):
+        api = FakeBotApi(forum=False)
+        bot, search = self.brand_bot(api)
+        with mock.patch.object(vb, "QUIET", True):
+            bot.notify(vb.Deal(item(id=42), search.name, resale=400, cost=200, profit=200, roi=1.0), "Jeans")
+        self.assertEqual(len(api.made("sendMessage")), 1)                # inte en gång till i General
+
+    def test_brand_topics_from_the_shipped_config(self):
+        cfg, searches = vb.load_config(Path(vb.HERE / "config.yaml"))
+        names = vb.brand_topics(searches, cfg)
+        for name in ("Moncler", "Nudie Jeans", "Burberry", "Rick Owens", "Maison Margiela", "Asics"):
+            self.assertEqual(names.count(name), 1, name)
+        for alias in ("Burberrys", "Maison Martin Margiela", "Converse x Rick Owens", "övriga märken", "MM6"):
+            self.assertNotIn(alias, names)
+        self.assertEqual(vb.brand_topics(searches, {**cfg, "brand_topics": False}), [])
+        self.assertEqual(names.count("Selvedge-denim"), 1)                 # sällsynta märken delar flik
+        self.assertNotIn("Momotaro", names)
+        selvedge = next(s for s in searches if s.name == "Selvedge jeans")
+        self.assertEqual(vb.deal_brand(selvedge, "Momotaro", cfg), "Selvedge-denim")
+        self.assertEqual(vb.deal_brand(selvedge, "Levi's", cfg), "Levi's")
+        self.assertEqual(vb.discord_brand_channel("C.P. Company"), "cp-company")
+        self.assertEqual(vb.discord_brand_channel("Arc'teryx"), "arcteryx")
+        self.assertEqual(vb.discord_brand_channel("Abercrombie & Fitch"), "abercrombie-fitch")
+
+    def test_claim_updates_the_copy_in_the_brand_topic_too(self):
+        self.store.record_sent(self.GROUP, 9, 42, "photo", "x", "u")
+        self.store.record_sent(self.GROUP, 10, 42, "photo", "x", "u")       # samma fynd i märkesfliken
+        self.store.record_sent(self.GROUP, 11, 43, "photo", "x", "u")       # ett annat fynd
+        telegram = LegitTelegram()
+        sent = []
+        patcher = mock.patch.object(vb, "http_post_json",
+                                    side_effect=lambda url, payload, timeout=20: sent.append((url, payload)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        listener = vb.LegitListener(TOKEN, self.db, self.cfg, [], LEGIT_TIPS, fixed_chat=self.GROUP,
+                                    api=telegram, client=FakeListingClient())
+        keyboard = [[{"text": "🙋 Jag tar den", "callback_data": "claim:42"}]]
+        telegram.updates = [[self.claim_query(1, 7, "Emil", keyboard)]]
+        listener.poll(self.store)
+        edits = [p for url, p in sent if url.endswith("/editMessageReplyMarkup")]
+        self.assertEqual([p["message_id"] for p in edits], [9, 10])
+        self.assertEqual({p["reply_markup"]["inline_keyboard"][0][0]["text"] for p in edits}, {"🙋 Emil tar den"})
+        query = self.claim_query(2, 8, "Kalle", keyboard)
+        query["callback_query"]["message"]["message_id"] = 10              # kopian i märkesfliken
+        telegram.updates = [[query]]
+        listener.poll(self.store)
+        self.assertEqual(telegram.calls[-1][2]["text"], "Emil har redan tagit den.")
+        # Tagna innan märkesflikarna fanns (sparade per inlägg) gäller fortfarande
+        self.store.set_setting(f"claim:{self.GROUP}:11", json.dumps({"id": 7, "name": "Emil"}))
+        old = self.claim_query(3, 8, "Kalle", [[{"text": "🙋 Jag tar den", "callback_data": "claim:43"}]])
+        old["callback_query"]["data"] = "claim:43"
+        old["callback_query"]["message"]["message_id"] = 11
+        telegram.updates = [[old]]
+        listener.poll(self.store)
+        self.assertEqual(telegram.calls[-1][2]["text"], "Emil har redan tagit den.")
 
     def test_claim_in_other_chat_is_ignored(self):
         telegram = LegitTelegram()
@@ -3270,6 +3407,30 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertEqual(discord_setup.build("tok", None, "", api=api, pause=0), [])    # andra gången: inget nytt
         self.assertEqual([c for c in calls if c[0] != "GET"], [])
 
+    def test_vip_brand_channels_are_created_and_old_ones_removed(self):
+        import discord_setup
+        api, calls = self.fake_discord()
+        created = discord_setup.build("tok", None, "", api=api, pause=0, brands=["Moncler", "C.P. Company"])
+        self.assertEqual(created[-2:], ["moncler", "cp-company"])
+        made = {c["name"]: c for c in api("tok", "GET", "/guilds/9/channels")}
+        self.assertEqual(made["moncler"]["parent_id"], made["💎 VIP · MÄRKEN"]["id"])
+        self.assertEqual(made["moncler"]["permission_overwrites"], made["vip-fynd"]["permission_overwrites"])  # bara VIP, bara läsa
+        self.assertEqual(made["moncler"]["topic"], "Moncler-fynden live – samma som i Telegram")
+        self.assertFalse([path for m, path, p in calls if m == "POST" and path == f"/channels/{made['moncler']['id']}/messages"])
+        calls.clear()
+        created = discord_setup.build("tok", None, "", api=api, pause=0, brands=["C.P. Company", "Stone Island"])
+        self.assertEqual(created, ["stone-island"])
+        self.assertEqual([path for m, path, p in calls if m == "DELETE"], [f"/channels/{made['moncler']['id']}"])
+        self.assertEqual([p for m, path, p in calls if m == "PATCH"], [])
+
+    def test_more_than_50_brands_are_split_into_categories(self):
+        import discord_setup
+        brands = [f"{letter}märke {n}" for letter in "ABCDEFGHIJKLMNOP" for n in range(4)]  # 64 märken
+        categories = discord_setup.brand_categories(brands)
+        self.assertEqual([name for name, _ in categories], ["💎 VIP · MÄRKEN A–M", "💎 VIP · MÄRKEN M–P"])
+        self.assertEqual([len(rows) for _, rows in categories], [50, 14])
+        self.assertEqual(discord_setup.brand_categories(["Moncler"])[0][0], "💎 VIP · MÄRKEN")
+
     def store(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -3558,6 +3719,24 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertEqual(report["title"], "📈 Veckans marknadsrapport")
         self.assertIn("• Moncler – hälften sålda inom 5 min", report["description"])
         self.assertIn("Blir ofta liggande** – var försiktig: Diesel", report["description"])
+
+    def test_live_deal_also_goes_to_the_brand_channel(self):
+        store, _ = self.store()
+        api, calls = self.fake_discord([{"id": "60", "type": 0, "name": "vip-fynd"},
+                                        {"id": "62", "type": 0, "name": "stone-island"}])
+        cfg = make_cfg(brand_topics=True)
+        search = vb.build_search({"name": "Stone Island jackor", "query": "stone island", "catalog": [2052],
+                                  "max_price": 900, "min_profit": 100, "brands": {"Stone Island": 2000}}, cfg)
+        bot = vb.Bot(cfg, [search], FakeClient(), store, [])
+        deal = vb.Deal(item(id=5, brand="Stone Island", title="Stone Island jacka"), search.name, resale=2000,
+                       cost=900, profit=1100, roi=1.2)
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "tok"}), mock.patch.object(vb, "discord_api", api), \
+                mock.patch.object(vb, "QUIET", True):
+            bot.notify(deal)
+            bot.notify(vb.Deal(item(id=6, brand="Stone Island", title="Stone Island"), search.name, resale=2000,
+                               cost=900, profit=1100, roi=1.2))
+        posted = [path for m, path, p in calls if m == "POST"]
+        self.assertEqual(posted, ["/channels/60/messages", "/channels/62/messages"] * 2)
 
     def test_warns_once_when_message_content_is_missing(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "55", "type": 0, "name": "prischeck"}])
