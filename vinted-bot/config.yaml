@@ -193,6 +193,14 @@ restore_messages: "2026-11-21"
 # får den med knapparna ✅ Släpp in och ❌ Neka. false = boten bryr sig inte om ansökningar.
 join_requests: true
 
+# Provvecka: den som ansöker kan betala trial_price kr för att testa i trial_days dagar. Du väljer
+# 🧪 Provvecka eller ✅ Medlemskap när du godkänner. Dagen innan får personen en påminnelse, och när
+# veckan är slut tas hen bort ur gruppen (kan ansöka igen). Skickar personen en skärmdump på en ny
+# betalning under provveckan kan du uppgradera till medlemskap. trial_days: false = ingen provvecka.
+# Kräver att boten får "Bannlysa användare" i gruppen.
+trial_days: 7
+trial_price: 49
+
 # Fynd-flikarna är bara för fynd: det medlemmar skriver där tas bort (admins undantagna, och
 # svar på ett fynd med /legit eller /sald). Kommandon besvaras i General i stället, och den som
 # chattat får en vänlig hänvisning i Snack. Kräver att boten får ta bort meddelanden. false = av.

@@ -316,6 +316,13 @@ med `/legit` eller `/sald` får stå kvar (`clean_deal_topics`).
 fynd kommit på 12 timmar (`owner_alarms`). I molnet startar dessutom *Vinted-vakten*
 (`.github/workflows/vinted-vakt.yml`) boten igen om ingen körning är igång – den tittar var 30:e minut.
 
+**🧪 Provvecka.** Den som ansöker ser *Provvecka: 49 kr för 7 dagar* i instruktionerna och skriver
+"provvecka" med skärmdumpen. Du trycker **🧪 Provvecka** (eller **✅ Medlemskap**). Ett dygn innan
+veckan går ut får personen en påminnelse; skickar hen en skärmdump på en ny betalning får du den
+med knappen **⬆️ Gör till medlem**. Annars tas personen bort ur gruppen när veckan är slut och kan
+ansöka igen. Samma person kan bara få provvecka en gång (du ser en varning). Ändras med
+`trial_days` och `trial_price`. Boten behöver rätten *Bannlysa användare*.
+
 **♻️ Återställ raderade meddelanden.** Telegram kan inte ångra raderade meddelanden, men boten har
 sparat texten i det den skickat. Skriv `/aterstall` privat till boten (eller ändra
 `restore_messages` i `config.yaml`), så lägger den upp osålda fynd från de senaste 48 timmarna igen –

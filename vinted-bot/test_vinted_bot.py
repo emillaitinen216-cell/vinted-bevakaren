@@ -1495,6 +1495,26 @@ class GroupFeatureTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return vb.TelegramNotifier(TOKEN, self.GROUP, legit_button=True, store=self.store, **kw)
 
+    def test_trials_are_reminded_and_removed_when_they_run_out(self):
+        api = FakeBotApi()
+        tg = self.notifier(api)
+        self.store.set_membership(7, self.GROUP, "provvecka", 7)
+        self.store.set_membership(8, self.GROUP, "medlem")
+        bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [tg])
+        now = vb.time.time()
+        self.assertEqual(bot.check_trials(now + 5 * 86400), [])                 # mer än ett dygn kvar
+        with self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.check_trials(now + 6.5 * 86400), ["påminnelse"])
+        self.assertIn("slutar i morgon", api.made("sendMessage")[-1]["text"])
+        self.assertEqual(bot.check_trials(now + 6.6 * 86400), [])               # bara en påminnelse
+        with self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.check_trials(now + 7.1 * 86400), ["provvecka slut"])
+        self.assertEqual(api.made("banChatMember"), [{"chat_id": self.GROUP, "user_id": 7}])
+        self.assertEqual(api.made("unbanChatMember")[0]["only_if_banned"], True)  # kan ansöka igen
+        self.assertIn("Provveckan är slut", api.made("sendMessage")[-1]["text"])
+        self.assertEqual(self.store.membership(7)[1], "slut")
+        self.assertEqual(self.store.membership(8)[1], "medlem")                 # fullt medlemskap rörs inte
+
     def test_restore_reposts_unsold_deals_silently_and_rewrites_info_pages(self):
         api = FakeBotApi()
         tg = self.notifier(api, fallback_chat="1")
@@ -2977,6 +2997,31 @@ class JoinRequestTests(unittest.TestCase):
         with self.assertLogs("vinted-bot", "WARNING"):
             self.private(5, 7, photo=[{"file_id": "y"}])
         self.assertEqual([p["chat_id"] for m, p in self.sent if m == "copyMessage"], ["-900", str(self.OWNER)])
+
+    def test_trial_week_from_application_to_upgrade(self):
+        self.request(1)
+        self.assertIn("Provvecka: 49 kr för 7 dagar", self.sent[0][1]["text"])     # i instruktionerna
+        self.private(2, 7, photo=[{"file_id": "x"}], caption="provvecka")
+        copy = [p for m, p in self.sent if m == "copyMessage"][-1]
+        self.assertIn("Vill ha <b>provvecka</b>", copy["caption"])
+        datas = [b["callback_data"] for row in copy["reply_markup"]["inline_keyboard"] for b in row]
+        self.assertEqual(datas, ["join:ok:7", "join:trial:7", "join:no:7"])
+        self.sent.clear()
+        self.press(3, "join:trial:7")
+        self.assertEqual(self.sent[0][0], "approveChatJoinRequest")
+        self.assertIn("Välkommen till din provvecka", self.sent[1][1]["text"])
+        group, plan, expires = self.store.membership(7)
+        self.assertEqual((group, plan), (self.GROUP, "provvecka"))
+        self.assertAlmostEqual(expires - vb.time.time(), 7 * 86400, delta=60)
+        self.sent.clear()
+        self.private(4, 7, photo=[{"file_id": "y"}])                           # betalar för medlemskap
+        copy = [p for m, p in self.sent if m == "copyMessage"][-1]
+        self.assertIn("Vill bli medlem efter provveckan", copy["caption"])
+        self.press(5, "join:upgrade:7")
+        self.assertEqual(self.store.membership(7)[1], "medlem")
+        self.assertIn("Nu är du medlem", self.sent[-2][1]["text"])
+        self.request(6, user=7)                                                 # ansöker igen senare
+        self.assertTrue(any("Har haft provvecka förut" in p.get("text", "") for _, p in self.sent))
 
     def test_old_applications_can_be_listed(self):
         self.private(1, self.OWNER, "/ansokningar alla")

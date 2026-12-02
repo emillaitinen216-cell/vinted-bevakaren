@@ -108,6 +108,8 @@ DEFAULTS: dict = {
     "wins_topic": "🏆 Vinster",             # öppen flik där medlemmarna visar sina vinster (/sald hamnar också här)      # låst flik: bevaka vilka plagg som helst + hur man resellar bäst         # flik där man skriver ett plagg och får vad det kostar på Vinted
     "remove_unwatched_deals": True,     # ta bort inlägg med märken som tagits bort ur config.yaml
     "owner_alarms": True,               # privat larm till ägaren när boten stått still, spärras eller inte hittar fynd
+    "trial_days": 7,                    # provvecka: så många dagar, sedan tas personen bort om hen inte uppgraderat (false = av)
+    "trial_price": 49,                  # vad provveckan kostar (visas för den som ansöker)
     "join_requests": True,              # ansökningslänk: den som ansöker skickar skärmdump på betalningen, ägaren släpper in
     "clean_deal_topics": True,          # fynd-flikarna är bara för fynd: annat tas bort och hänvisas till General/Snack
     "auto_tune": True,                  # boten justerar varje sökings vinstgräns efter hur fynden säljs             # öppen flik där medlemmarna kan prata; false = ingen                # flikarna "👋 Välkommen" och "📖 Start här", som boten skriver och låser              # veckorapport på söndagar, i samma ämne som dagens bästa
@@ -1668,6 +1670,10 @@ class Store:
             -- VIP i Telegram kopplade till Discord (/discord ger en kod som klistras in i #verifiera).
             CREATE TABLE IF NOT EXISTS discord_links (
                 code TEXT PRIMARY KEY, telegram_user INTEGER UNIQUE, discord_user TEXT, created INTEGER, linked INTEGER);
+            -- Medlemskap via ansökan: provvecka (går ut) eller fullt medlemskap (går inte ut).
+            CREATE TABLE IF NOT EXISTS memberships (
+                user_id INTEGER, chat_id TEXT, plan TEXT, started INTEGER, expires INTEGER,
+                warned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, chat_id));
             CREATE TABLE IF NOT EXISTS sent (
                 chat_id TEXT, message_id INTEGER, item_id INTEGER, kind TEXT, html TEXT, url TEXT,
                 ts INTEGER, checks INTEGER NOT NULL DEFAULT 0, status TEXT,
@@ -1810,6 +1816,36 @@ class Store:
 
     def join_request_counts(self) -> dict[str, int]:
         return dict(self.db.execute("SELECT status, COUNT(*) FROM join_requests GROUP BY status").fetchall())
+
+    def set_membership(self, user_id: int, chat_id: str, plan: str, days: float | None = None) -> int | None:
+        """plan "provvecka" (går ut efter days dagar), "medlem" (går inte ut) eller "slut". Returnerar utgångstiden."""
+        now = int(time.time())
+        expires = now + int(days * 86400) if days else None
+        self.db.execute("INSERT OR REPLACE INTO memberships VALUES (?, ?, ?, ?, ?, 0)", (user_id, chat_id, plan, now, expires))
+        if plan == "provvecka":  # sparas för sig – finns kvar även när personen blivit medlem
+            self.db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (f"trial:used:{user_id}", str(now)))
+        self.db.commit()
+        return expires
+
+    def membership(self, user_id) -> tuple[str, str, int | None] | None:
+        """(grupp, plan, går ut) för personen."""
+        return self.db.execute("SELECT chat_id, plan, expires FROM memberships WHERE user_id = ? "
+                               "ORDER BY started DESC LIMIT 1", (user_id,)).fetchone()
+
+    def had_trial(self, user_id) -> bool:
+        return bool(self.get_setting(f"trial:used:{user_id}"))
+
+    def trials_to_warn(self, now: int, ahead: int = 86400) -> list[tuple[int, str, int]]:
+        return self.db.execute("SELECT user_id, chat_id, expires FROM memberships WHERE plan = 'provvecka' AND warned = 0 "
+                               "AND expires > ? AND expires - ? <= ?", (now, now, ahead)).fetchall()
+
+    def expired_trials(self, now: int) -> list[tuple[int, str]]:
+        return self.db.execute("SELECT user_id, chat_id FROM memberships WHERE plan = 'provvecka' AND expires <= ?",
+                               (now,)).fetchall()
+
+    def mark_trial_warned(self, user_id: int, chat_id: str) -> None:
+        self.db.execute("UPDATE memberships SET warned = 1 WHERE user_id = ? AND chat_id = ?", (user_id, chat_id))
+        self.db.commit()
 
     def pending_join_requests(self) -> list[tuple[int, str, int]]:
         """(användare, namn, när) för ansökningar som väntar, äldst först."""
@@ -2934,6 +2970,8 @@ class LegitListener:
             return
         if private and self.applicant_message(msg, chat, user_id, store):
             return
+        if private and self.trial_payment(msg, chat, user_id, store):
+            return
         if private and command == "/discord":
             if self.is_member(store, user_id):
                 code = store.discord_link_code(user_id)
@@ -3041,10 +3079,13 @@ class LegitListener:
         except (NotifyError, OSError):
             return False
 
-    @staticmethod
-    def join_buttons(user_id: int) -> list:
-        return [[{"text": "✅ Släpp in", "callback_data": f"join:ok:{user_id}"},
-                 {"text": "❌ Neka", "callback_data": f"join:no:{user_id}"}]]
+    def join_buttons(self, user_id: int) -> list:
+        if not self.cfg.get("trial_days"):
+            return [[{"text": "✅ Släpp in", "callback_data": f"join:ok:{user_id}"},
+                     {"text": "❌ Neka", "callback_data": f"join:no:{user_id}"}]]
+        return [[{"text": "✅ Medlemskap", "callback_data": f"join:ok:{user_id}"},
+                 {"text": f"🧪 Provvecka", "callback_data": f"join:trial:{user_id}"}],
+                [{"text": "❌ Neka", "callback_data": f"join:no:{user_id}"}]]
 
     @staticmethod
     def mention(user_id, name: str, username: str = "") -> str:
@@ -3054,9 +3095,13 @@ class LegitListener:
     def pay_steps(self, store: "Store") -> list[str]:
         pay = (store.get_setting("join:payinfo") or "").strip()
         first = f"1. Betala: {escape(pay, quote=False)}" if pay else "1. Betala enligt instruktionerna du fått från ägaren."
-        return [first, "2. Skicka en <b>skärmdump på betalningen</b> här i chatten.",
-                "När betalningen är kollad släpps du in direkt och får ett meddelande här.",
-                "🎟️ Har du en rabattkod (VIP50-…)? Skriv den här först, så betalar du halva priset."]
+        steps = [first, "2. Skicka en <b>skärmdump på betalningen</b> här i chatten.",
+                 "När betalningen är kollad släpps du in direkt och får ett meddelande här."]
+        if days := self.cfg.get("trial_days"):
+            steps.append(f"🧪 Vill du testa först? <b>Provvecka: {money(float(self.cfg.get('trial_price') or 49))} kr "
+                         f"för {days} dagar</b> – skriv \"provvecka\" med skärmdumpen.")
+        steps.append("🎟️ Har du en rabattkod (VIP50-…)? Skriv den här först, så betalar du halva priset.")
+        return steps
 
     def applications_chat(self, store: "Store") -> str:
         """Dit ansökningarna skickas: chatten där ägaren skrev /ansokningar, annars ägarens privata chatt."""
@@ -3095,8 +3140,8 @@ class LegitListener:
         for user_id, name, ts in pending[:20]:
             when = datetime.fromtimestamp(ts, STOCKHOLM).strftime("%d/%m %H:%M")
             lines.append(f"• {self.mention(user_id, name)} – {when}")
-            buttons.append([{"text": f"✅ Släpp in {name[:20]}", "callback_data": f"join:ok:{user_id}"},
-                            {"text": "❌ Neka", "callback_data": f"join:no:{user_id}"}])
+            buttons += [[{**b, "text": f"{b['text']} – {name[:16]}"} for b in row] if n == 0 else row
+                        for n, row in enumerate(self.join_buttons(user_id))]
         lines += ["", "Gamla ansökningar: /ansokningar alla"]
         self.send_html(chat, "\n".join(lines), buttons)
 
@@ -3115,7 +3160,11 @@ class LegitListener:
         for user_id, name, ts, status in rows:
             when = datetime.fromtimestamp(ts, STOCKHOLM).strftime("%d/%m %H:%M")
             discount = " 🎟️ halva priset" if store.get_setting(f"join:discount:{user_id}") else ""
-            lines.append(f"{self.JOIN_ICONS.get(status, '•')} {when} – {self.mention(user_id, name)} ({status}){discount}")
+            plan = ""
+            if (membership := store.membership(user_id)) and status == "insläppt":
+                plan = {"provvecka": f" · 🧪 provvecka till {datetime.fromtimestamp(membership[2] or 0, STOCKHOLM):%-d/%-m}",
+                        "slut": " · 🧪 provveckan slut", "medlem": " · ⬆️ medlem"}.get(membership[1], "")
+            lines.append(f"{self.JOIN_ICONS.get(status, '•')} {when} – {self.mention(user_id, name)} ({status}){discount}{plan}")
         lines += ["", "⏳ väntar · ✅ insläppt · ❌ nekad · 👻 drog tillbaka ansökan", "Väntande med knappar: /ansokningar"]
         self.send_html(chat, "\n".join(lines)[:4096])
 
@@ -3138,6 +3187,8 @@ class LegitListener:
             lines = [f"<b>🆕 Ny ansökan</b>", self.mention(user_id, name, str(user.get("username") or ""))]
             lines.append("Jag har bett hen skicka en skärmdump på betalningen – den kommer hit." if reached else
                          "⚠️ Jag kunde inte skriva till hen – skriv själv och be om betalning.")
+            if store.had_trial(user_id):
+                lines.append("🧪 Har haft provvecka förut – bara fullt medlemskap nu.")
             self.to_applications(store, "sendMessage", {
                 "text": "\n".join(lines), "parse_mode": "HTML", "link_preview_options": {"is_disabled": True},
                 "reply_markup": {"inline_keyboard": self.join_buttons(user_id)}})
@@ -3171,8 +3222,13 @@ class LegitListener:
         owner = self.owner(store)
         user = msg.get("from") or {}
         discount = store.get_setting(f"join:discount:{user_id}")
+        said = str(msg.get("caption") or "")
+        wants_trial = bool(re.search(r"prov", said, re.I))
         caption = "\n".join([f"<b>💸 Betalning från</b> {self.mention(user_id, name, str(user.get('username') or ''))}"]
                             + ([f"🎟️ Rabattkod {discount}: <b>halva priset</b> (bjöd in 5 till Discord)"] if discount else [])
+                            + ([f"🧪 Vill ha <b>provvecka</b>"] if wants_trial else [])
+                            + (["⚠️ Har haft provvecka förut"] if store.had_trial(user_id) else [])
+                            + ([f"💬 {escape(said[:200], quote=False)}"] if said and not wants_trial else [])
                             + ["Släpp in?"])
         if not owner or not self.to_applications(store, "copyMessage", {
                 "from_chat_id": chat, "message_id": msg.get("message_id"), "caption": caption, "parse_mode": "HTML",
@@ -3183,16 +3239,69 @@ class LegitListener:
         self.send_html(chat, "<b>✅ Tack!</b>\nSkärmdumpen är skickad. Du får ett meddelande här när du är insläppt.")
         return True
 
+    def trial_payment(self, msg: dict, chat: str, user_id, store: "Store") -> bool:
+        """Skärmdump från någon som har provvecka: skickas till ägaren för uppgradering till medlemskap."""
+        membership = store.membership(user_id) if isinstance(user_id, int) else None
+        image = "photo" in msg or str((msg.get("document") or {}).get("mime_type") or "").startswith(("image/", "application/pdf"))
+        if not membership or membership[1] != "provvecka" or not image:
+            return False
+        user = msg.get("from") or {}
+        name = str(user.get("first_name") or user.get("username") or "Någon")[:30]
+        caption = "\n".join([f"<b>⬆️ Vill bli medlem efter provveckan</b>",
+                             self.mention(user_id, name, str(user.get("username") or "")), "Uppgradera?"])
+        ok = self.to_applications(store, "copyMessage", {
+            "from_chat_id": chat, "message_id": msg.get("message_id"), "caption": caption, "parse_mode": "HTML",
+            "reply_markup": {"inline_keyboard": [[{"text": "⬆️ Gör till medlem", "callback_data": f"join:upgrade:{user_id}"},
+                                                  {"text": "❌ Neka", "callback_data": f"join:keep:{user_id}"}]]}})
+        self.send_html(chat, "<b>✅ Tack!</b>\nSkärmdumpen är skickad – du får ett meddelande här när du är medlem."
+                       if ok else "Något gick fel när skärmdumpen skulle skickas – försök igen om en stund.")
+        return True
+
+    def upgrade_decision(self, query: dict, action: str, user_id: int, store: "Store") -> None:
+        membership = store.membership(user_id)
+        if not membership:
+            self.answer(query, "Hittar inget medlemskap.")
+            return
+        group, plan, _ = membership
+        if action == "upgrade" and plan in ("provvecka", "slut"):
+            store.set_membership(user_id, group, "medlem")
+            if plan == "slut":  # provveckan hann gå ut: släpp in igen
+                try:
+                    self.tg("unbanChatMember", {"chat_id": group, "user_id": user_id, "only_if_banned": True})
+                except (NotifyError, OSError):
+                    pass
+            self.send_html(user_id, "<b>✅ Nu är du medlem!</b>\nTack – din provvecka är uppgraderad och går inte ut.")
+            label = "⬆️ Uppgraderad till medlem"
+        elif action == "keep":
+            self.send_html(user_id, "<b>Betalningen godkändes inte.</b>\nHör av dig till ägaren om du tror att det är fel.")
+            label = "❌ Nekad – provveckan gäller som förut"
+        else:
+            label = "Redan medlem"
+        self.answer(query, label)
+        msg = query.get("message") or {}
+        try:
+            self.tg("editMessageReplyMarkup", {"chat_id": (msg.get("chat") or {}).get("id"), "message_id": msg.get("message_id"),
+                                               "reply_markup": {"inline_keyboard": [[{"text": label, "callback_data": "join:klar"}]]}})
+        except (NotifyError, OSError):
+            pass
+
     def join_decision(self, query: dict, data: str, store: "Store") -> None:
         """Ägaren tryckte ✅ Släpp in eller ❌ Neka."""
-        m = re.fullmatch(r"join:(ok|no):(\d+)", data)
+        upgrade = re.fullmatch(r"join:(upgrade|keep):(\d+)", data)
+        if upgrade:
+            if str((query.get("from") or {}).get("id")) != self.owner(store):
+                self.answer(query, "Bara ägaren kan göra det.")
+                return
+            self.upgrade_decision(query, upgrade.group(1), int(upgrade.group(2)), store)
+            return
+        m = re.fullmatch(r"join:(ok|no|trial):(\d+)", data)
         if not m:
             self.answer(query, "")
             return
         if str((query.get("from") or {}).get("id")) != self.owner(store):
             self.answer(query, "Bara ägaren kan släppa in.")
             return
-        user_id, approve = int(m.group(2)), m.group(1) == "ok"
+        user_id, approve, trial = int(m.group(2)), m.group(1) in ("ok", "trial"), m.group(1) == "trial"
         row = store.join_request(user_id)
         if not row:
             self.answer(query, "Hittar inte ansökan.")
@@ -3216,12 +3325,23 @@ class LegitListener:
                 self.answer(query, "Kunde inte nå Telegram – försök igen.")
                 return
             store.set_join_status(user_id, group, status)
-            if status in ("insläppt", "nekad"):
+            days = self.cfg.get("trial_days") if trial else None
+            if status == "insläppt":
+                expires = store.set_membership(user_id, group, "provvecka" if days else "medlem", days or None)
+            if status == "insläppt" and days:
+                until = datetime.fromtimestamp(expires, STOCKHOLM).strftime("%-d/%-m kl. %H:%M")
+                self.send_html(user_id, "\n".join([
+                    "<b>✅ Välkommen till din provvecka!</b>",
+                    f"Du är med i gruppen till <b>{until}</b> – fynden kommer i flikarna. Läs gärna fliken Start här först.",
+                    "Vill du fortsätta efter det: betala för medlemskap och skicka skärmdumpen här, så förlänger jag."]))
+            elif status in ("insläppt", "nekad"):
                 self.send_html(user_id, "<b>✅ Välkommen!</b>\nDu är nu med i gruppen – fynden kommer i flikarna. "
                                "Läs gärna fliken Start här först." if status == "insläppt" else
                                "<b>Din ansökan godkändes inte.</b>\nHör av dig till ägaren om du tror att det är fel.")
-        label = {"insläppt": f"✅ {name} är insläppt", "nekad": f"❌ {name} är nekad",
-                 "borta": f"Ansökan från {name} finns inte längre"}.get(status, status)
+            if status == "insläppt" and days:
+                status = "insläppt (provvecka)"
+        label = {"insläppt": f"✅ {name} är insläppt", "insläppt (provvecka)": f"🧪 {name} har provvecka",
+                 "nekad": f"❌ {name} är nekad", "borta": f"Ansökan från {name} finns inte längre"}.get(status, status)
         self.answer(query, label)
         msg = query.get("message") or {}
         try:  # byt knapparna mot hur det gick, så att samma ansökan inte hanteras två gånger
@@ -4587,6 +4707,53 @@ class Bot:
             raise
         return True
 
+    def check_trials(self, now: float | None = None) -> list[str]:
+        """Provveckor: påminnelse ett dygn innan, och när den gått ut tas personen bort ur gruppen (kan ansöka igen)."""
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        if self.dry_run or not self.store or not tg or not self.cfg.get("trial_days"):
+            return []
+        now = int(now or time.time())
+        done = []
+        group = str(tg.chat_id)
+        link = self.store.get_setting(f"join:link:{group}") or ""
+        price = money(float(self.cfg.get("trial_price") or 49))
+        for user_id, chat, expires in self.store.trials_to_warn(now):
+            try:
+                tg.send_private(str(user_id), Message("⏰ Din provvecka slutar i morgon", [
+                    f"Den går ut {datetime.fromtimestamp(expires, STOCKHOLM).strftime('%-d/%-m kl. %H:%M')}.",
+                    "Vill du fortsätta få fynden? Betala för medlemskap och skicka en skärmdump på betalningen hit, "
+                    "så uppgraderar jag dig innan den går ut."], "", buttons=[]))
+            except Exception:
+                pass  # personen kan ha stoppat boten – försök inte igen
+            self.store.mark_trial_warned(user_id, chat)
+            done.append("påminnelse")
+        for user_id, chat in self.store.expired_trials(now):
+            try:  # "kick": bannlys och häv direkt, så att personen kan ansöka igen
+                http_post_json(f"{tg.api}/banChatMember", {"chat_id": chat, "user_id": user_id})
+                http_post_json(f"{tg.api}/unbanChatMember", {"chat_id": chat, "user_id": user_id, "only_if_banned": True})
+            except NotifyError as e:
+                why = e.description.lower()
+                if "administrator" not in why and "owner" not in why and "not found" not in why:
+                    if not getattr(self, "_trial_warned", False):
+                        self._trial_warned = True
+                        log.warning("Provvecka: kunde inte ta bort en medlem (%s) – boten behöver rätten "
+                                    "'Bannlysa användare' i gruppen.", e.status)
+                    continue  # försök igen nästa varv
+            except OSError:
+                continue
+            self.store.set_membership(user_id, chat, "slut")
+            try:
+                tg.send_private(str(user_id), Message("🧪 Provveckan är slut", [
+                    "Hoppas du gillade fynden! Du är inte längre med i gruppen.",
+                    "Vill du fortsätta: ansök igen och välj medlemskap" + (f" – {link}" if link else ".")],
+                    "", buttons=[]))
+            except Exception:
+                pass
+            done.append("provvecka slut")
+        if done:
+            log.info("Provveckor: %s.", ", ".join(done))
+        return done
+
     def discord_invite_board(self) -> bool:
         """Söndagar: veckans fem som bjudit in flest till Discord, i #bjud-in."""
         totals = invite_counts(self.store)
@@ -5124,7 +5291,8 @@ class Bot:
         for report, what in ((self.daily_summary, "dagens bästa fynd"), (self.weekly_report, "veckorapporten"),
                              (self.monthly_leaderboard, "månadens topplista"), (self.auto_tune, "självjusteringen"),
                              (self.owner_alarms, "larmen till ägaren"),
-                             (self.discord_daily, "Discord-tipset och -sammanfattningen")):
+                             (self.discord_daily, "Discord-tipset och -sammanfattningen"),
+                             (self.check_trials, "provveckorna")):
             try:
                 report()
             except Exception:
