@@ -1496,6 +1496,7 @@ class GroupFeatureTests(unittest.TestCase):
         return vb.TelegramNotifier(TOKEN, self.GROUP, legit_button=True, store=self.store, **kw)
 
     def test_trials_are_reminded_and_removed_when_they_run_out(self):
+        self.cfg = make_cfg(trial_days=False)                                   # även när provveckan är avstängd
         api = FakeBotApi()
         tg = self.notifier(api)
         self.store.set_membership(7, self.GROUP, "provvecka", 7)
@@ -2998,7 +2999,15 @@ class JoinRequestTests(unittest.TestCase):
             self.private(5, 7, photo=[{"file_id": "y"}])
         self.assertEqual([p["chat_id"] for m, p in self.sent if m == "copyMessage"], ["-900", str(self.OWNER)])
 
+    def test_no_trial_week_when_turned_off(self):
+        self.listener.cfg = make_cfg(trial_days=False)
+        self.request(1)
+        self.assertNotIn("Provvecka", self.sent[0][1]["text"])
+        datas = [b["callback_data"] for row in self.sent[1][1]["reply_markup"]["inline_keyboard"] for b in row]
+        self.assertEqual(datas, ["join:ok:7", "join:no:7"])
+
     def test_trial_week_from_application_to_upgrade(self):
+        self.listener.cfg = make_cfg(trial_days=7)
         self.request(1)
         self.assertIn("Provvecka: 49 kr för 7 dagar", self.sent[0][1]["text"])     # i instruktionerna
         self.private(2, 7, photo=[{"file_id": "x"}], caption="provvecka")

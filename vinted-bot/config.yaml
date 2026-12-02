@@ -198,7 +198,7 @@ join_requests: true
 # veckan är slut tas hen bort ur gruppen (kan ansöka igen). Skickar personen en skärmdump på en ny
 # betalning under provveckan kan du uppgradera till medlemskap. trial_days: false = ingen provvecka.
 # Kräver att boten får "Bannlysa användare" i gruppen.
-trial_days: 7
+trial_days: false
 trial_price: 49
 
 # Fynd-flikarna är bara för fynd: det medlemmar skriver där tas bort (admins undantagna, och

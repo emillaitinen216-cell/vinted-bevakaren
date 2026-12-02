@@ -321,7 +321,8 @@ fynd kommit på 12 timmar (`owner_alarms`). I molnet startar dessutom *Vinted-va
 veckan går ut får personen en påminnelse; skickar hen en skärmdump på en ny betalning får du den
 med knappen **⬆️ Gör till medlem**. Annars tas personen bort ur gruppen när veckan är slut och kan
 ansöka igen. Samma person kan bara få provvecka en gång (du ser en varning). Ändras med
-`trial_days` och `trial_price`. Boten behöver rätten *Bannlysa användare*.
+`trial_days` och `trial_price`. Boten behöver rätten *Bannlysa användare*. **Avstängd just nu**
+(`trial_days: false`) – sätt t.ex. `trial_days: 7` för att slå på den igen.
 
 **♻️ Återställ raderade meddelanden.** Telegram kan inte ångra raderade meddelanden, men boten har
 sparat texten i det den skickat. Skriv `/aterstall` privat till boten (eller ändra

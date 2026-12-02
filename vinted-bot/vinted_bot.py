@@ -108,7 +108,7 @@ DEFAULTS: dict = {
     "wins_topic": "🏆 Vinster",             # öppen flik där medlemmarna visar sina vinster (/sald hamnar också här)      # låst flik: bevaka vilka plagg som helst + hur man resellar bäst         # flik där man skriver ett plagg och får vad det kostar på Vinted
     "remove_unwatched_deals": True,     # ta bort inlägg med märken som tagits bort ur config.yaml
     "owner_alarms": True,               # privat larm till ägaren när boten stått still, spärras eller inte hittar fynd
-    "trial_days": 7,                    # provvecka: så många dagar, sedan tas personen bort om hen inte uppgraderat (false = av)
+    "trial_days": False,                # provvecka: så många dagar, sedan tas personen bort om hen inte uppgraderat (false = av)
     "trial_price": 49,                  # vad provveckan kostar (visas för den som ansöker)
     "join_requests": True,              # ansökningslänk: den som ansöker skickar skärmdump på betalningen, ägaren släpper in
     "clean_deal_topics": True,          # fynd-flikarna är bara för fynd: annat tas bort och hänvisas till General/Snack
@@ -4710,8 +4710,8 @@ class Bot:
     def check_trials(self, now: float | None = None) -> list[str]:
         """Provveckor: påminnelse ett dygn innan, och när den gått ut tas personen bort ur gruppen (kan ansöka igen)."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
-        if self.dry_run or not self.store or not tg or not self.cfg.get("trial_days"):
-            return []
+        if self.dry_run or not self.store or not tg:
+            return []  # (även när provveckan stängts av: de som redan har en går ut som de fått veta)
         now = int(now or time.time())
         done = []
         group = str(tg.chat_id)
