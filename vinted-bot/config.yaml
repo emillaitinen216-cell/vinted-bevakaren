@@ -940,26 +940,31 @@ searches:
       pile: 100
       r1: 100
 
+  - name: Superdry jackor
+    query: superdry
+    catalog: [1206]
+    tags: [Jacka]
+    min_price: 50
+    max_price: 200
+    min_profit: 150         # billigt märke: ~115 nya jackor per dygn, median ~320 kr
+    exclude_keywords: [vest, väst, dunvest, dunväst, kamizelka, bezrękawnik, gilet]
+    brands:
+      Superdry: 320
+
+  - name: Colmar dunjackor
+    query: colmar
+    catalog: [2536, 2051]
+    tags: [Dunjacka]
+    max_price: 600
+    min_profit: 440         # ~19 nya per dygn, median ~1 000 kr
+    brands:
+      Colmar: 900
+
   # ---------------- Skor, herr (kategori 1231) ----------------
   # Mätta på vinted.se i december 2026: utbud per dygn, pris (median och undre kvartil)
   # och hur många som sparar annonserna. Sneakersökningarna gäller en modell, och
   # modellnamnet måste stå i titeln (require_keywords). Kopior är vanliga på skor –
   # "suspicious_below" flaggar misstänkt låga priser.
-
-  - name: Adidas Samba
-    query: adidas samba
-    catalog: [1231]
-    tags: [Skor]
-    require_keywords: [samba]
-    min_price: 100
-    max_price: 360
-    min_profit: 180
-    suspicious_below: 180
-    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
-    brands:
-      Adidas: 490           # median ~560 kr, undre kvartil ~350 kr
-    premium_keywords:
-      wales bonner: 800
 
   - name: Nike Shox
     query: nike shox
@@ -975,6 +980,31 @@ searches:
       Nike: 540             # median ~610 kr, undre kvartil ~460 kr (Shox TL dyrare)
     premium_keywords:
       tl: 150               # Shox TL – många ligger kvar runt 400 kr, så inte mer
+
+  - name: Valentino skor
+    query: valentino
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 300
+    max_price: 1100
+    min_profit: 450
+    suspicious_below: 700   # Rockrunner och Open kopieras mycket
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
+    brands:
+      Valentino: 1300       # december 2026: ~23 nya per dygn, median ~1 500 kr, undre kvartil ~900 kr
+      Mario Valentino: ignorera  # ett annat, billigare märke
+
+  - name: Lanvin skor
+    query: lanvin
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 300
+    max_price: 1400
+    min_profit: 500
+    suspicious_below: 800   # Curb-sneakers kopieras mycket
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
+    brands:
+      Lanvin: 1600          # ~21 nya per dygn, median ~1 900 kr, undre kvartil ~1 180 kr
 
   - name: Maison Margiela skor
     query: margiela

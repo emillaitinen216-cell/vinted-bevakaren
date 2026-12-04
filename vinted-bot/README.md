@@ -12,15 +12,15 @@ Färdiga sökningar finns för:
 - **Fältjackor:** hela kategorin *Militär- och bruksjackor* (Stone Island,
   C.P. Company, Ralph Lauren, Acne Studios, Barbour, Fjällräven), Barbour och
   "field jacket"/M65
-- **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Patagonia och
+- **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Patagonia, Colmar och
   Moose Knuckles
 - **Jackor och rockar:** Barbour (quiltade och vaxjackor), Stone Island, C.P. Company,
-  Burberry, Arc'teryx, Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg, Hollister
-  och vintage fårskinnsjackor
+  Burberry, Arc'teryx, Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg, Hollister,
+  Superdry och vintage fårskinnsjackor
 - **Tröjor, hoodies och skjortor:** Moncler, Acne Studios, C.P. Company, Ami Paris,
   Stone Island, Burberry, Ralph Lauren (även quarter-zip och kabelstickat), J.Lindeberg,
   Abercrombie & Fitch, Hollister, Stüssy och Patagonia (fleece)
-- **Skor:** Adidas Samba, Nike Shox och Maison Margiela
+- **Skor:** Nike Shox, Valentino, Lanvin och Maison Margiela
 - **Archive:** Maison Margiela (jackor och tröjor)
 
 För varje annons räknar boten ut en ungefärlig vinst:

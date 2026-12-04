@@ -1701,7 +1701,7 @@ class GroupFeatureTests(unittest.TestCase):
         self.assertIn("Moncler ⚡", text)
         self.assertIn("Stone Island ⚡", text)
         self.assertIn("Abercrombie &amp; Fitch", text)
-        self.assertIn("<b>Skor:</b> Adidas Samba", text)          # modellsökningar visas med modellen
+        self.assertIn("<b>Skor:</b> Lanvin, Maison Margiela, Nike Shox, Valentino", text)  # modellsökningar visas med modellen
         self.assertIn("Nike Shox", text)
         self.assertNotIn("Maison Martin Margiela", text)         # alias visas inte för sig
         self.assertNotIn("Burberrys", text)
@@ -2823,7 +2823,8 @@ class PrivateWatchTests(unittest.TestCase):
         self.assertFalse(vb.covered_by_group("Rick Owens", searches))        # borttaget märke: privat sökning
         # Skorna söks per modell: gruppen täcker Nike Shox, men inte Nike i allmänhet eller Nike Dunk
         self.assertTrue(vb.covered_by_group("Nike Shox TL", searches))
-        self.assertTrue(vb.covered_by_group("Adidas Samba", searches))
+        self.assertTrue(vb.covered_by_group("Valentino", searches))
+        self.assertFalse(vb.covered_by_group("Adidas Samba", searches))       # borttagen
         self.assertFalse(vb.covered_by_group("Nike", searches))
         self.assertFalse(vb.covered_by_group("Nike Dunk", searches))
         self.assertFalse(vb.covered_by_group("Adidas Gazelle", searches))
