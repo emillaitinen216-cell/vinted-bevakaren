@@ -16,12 +16,11 @@ Färdiga sökningar finns för:
   Moose Knuckles
 - **Jackor och rockar:** Barbour (quiltade och vaxjackor), Stone Island, C.P. Company,
   Burberry, Arc'teryx, Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg, Hollister,
-  Superdry och vintage fårskinnsjackor
+  Maison Margiela och vintage fårskinnsjackor
 - **Tröjor, hoodies och skjortor:** Moncler, Acne Studios, C.P. Company, Ami Paris,
   Stone Island, Burberry, Ralph Lauren (även quarter-zip och kabelstickat), J.Lindeberg,
-  Abercrombie & Fitch, Hollister, Stüssy och Patagonia (fleece)
+  Abercrombie & Fitch, Hollister, Stüssy, Patagonia (fleece), Maison Margiela och Superdry
 - **Skor:** Nike Shox, Valentino, Lanvin och Maison Margiela
-- **Archive:** Maison Margiela (jackor och tröjor)
 
 För varje annons räknar boten ut en ungefärlig vinst:
 
@@ -248,7 +247,7 @@ står det i svaret. Bara fynd-chatten och privata chattar med medlemmar i gruppe
 #### Ämnen, "Jag tar den", sålda fynd och dagens bästa
 
 **Ämnen (en flik per kategori).** Fynden kan sorteras i ämnen som
-*Dunjackor*, *Jackor*, *Jeans*, *Tröjor & skjortor*, *Skor* och *Archive*:
+*Dunjackor*, *Jackor*, *Jeans*, *Tröjor & skjortor* och *Skor*:
 
 1. Tryck på gruppens namn, sedan pennan (*Redigera*), och slå på **Ämnen**.
 2. Gör boten till administratör med rätten **Hantera ämnen** (*Administratörer*

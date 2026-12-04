@@ -760,9 +760,10 @@ class ConfigFileTests(unittest.TestCase):
     def test_shipped_shoe_and_archive_searches(self):
         cfg, searches = vb.load_config(Path(vb.HERE / "config.yaml"))
         by_name = {s.name: s for s in searches}
-        shoes, archive = by_name["Maison Margiela skor"], by_name["Maison Margiela kläder"]
+        shoes, archive = by_name["Maison Margiela skor"], by_name["Maison Margiela tröjor"]
         self.assertEqual(vb.topic_for(shoes.tags, cfg), "Skor")
-        self.assertEqual(vb.topic_for(archive.tags, cfg), "Archive")
+        self.assertEqual(vb.topic_for(archive.tags, cfg), "Tröjor & skjortor")        # ingen Archive-flik längre
+        self.assertNotIn("Archive", cfg["topics"])
 
         def check(search, **kw):
             return vb.evaluate(item(**{"size": "43", "price": 400, "total": 428, **kw}), search, cfg)

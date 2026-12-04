@@ -145,7 +145,6 @@ topics:
   Jeans: [Jeans, Bootcut]
   Tröjor & skjortor: [Tröja, Skjorta, Hoodie]
   Skor: [Skor]
-  Archive: [Archive]
 
 # En flik per märke också (t.ex. "Moncler", "Stone Island"): varje fynd kommer både i plaggets
 # flik och i märkets – i märkets utan ljud, så att ingen får två notiser för samma fynd. I Discord
@@ -940,17 +939,6 @@ searches:
       pile: 100
       r1: 100
 
-  - name: Superdry jackor
-    query: superdry
-    catalog: [1206]
-    tags: [Jacka]
-    min_price: 50
-    max_price: 200
-    min_profit: 150         # billigt märke: ~115 nya jackor per dygn, median ~320 kr
-    exclude_keywords: [vest, väst, dunvest, dunväst, kamizelka, bezrękawnik, gilet]
-    brands:
-      Superdry: 320
-
   - name: Colmar dunjackor
     query: colmar
     catalog: [2536, 2051]
@@ -959,6 +947,46 @@ searches:
     min_profit: 440         # ~19 nya per dygn, median ~1 000 kr
     brands:
       Colmar: 900
+
+  - name: Superdry tröjor
+    query: superdry
+    catalog: [79]
+    tags: [Tröja]
+    min_price: 30
+    max_price: 90
+    min_profit: 115         # billigt märke: ~175 nya tröjor och hoodies per dygn, median ~215 kr
+    brands:
+      Superdry: 230
+
+  - name: Maison Margiela tröjor
+    query: margiela
+    catalog: [79]
+    tags: [Tröja]
+    min_price: 150
+    max_price: 1000
+    min_profit: 350
+    suspicious_below: 400
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
+    brands:
+      Maison Margiela: 1050  # tröjor och hoodies: median ~1 100 kr
+      Maison Martin Margiela: 1050
+      MM6: ignorera
+      H&M: ignorera         # samarbetet med H&M är billigare
+
+  - name: Maison Margiela jackor
+    query: margiela
+    catalog: [1206]
+    tags: [Jacka]
+    min_price: 200
+    max_price: 1100
+    min_profit: 450
+    suspicious_below: 500
+    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
+    brands:
+      Maison Margiela: 1600  # jackor: median ~2 900 kr, få annonser
+      Maison Martin Margiela: 1600
+      MM6: ignorera
+      H&M: ignorera
 
   # ---------------- Skor, herr (kategori 1231) ----------------
   # Mätta på vinted.se i december 2026: utbud per dygn, pris (median och undre kvartil)
@@ -1023,21 +1051,3 @@ searches:
     premium_keywords:
       tabi: 600
 
-  # ---------------- Archive (kläder: jackor 1206, tröjor 79, jeans 257) ----------------
-  # Ett säljvärde för alla plaggen i sökningen – jackorna är oftast värda mer, så de
-  # räknas försiktigt.
-
-  - name: Maison Margiela kläder
-    query: margiela
-    catalog: [1206, 79]
-    tags: [Archive]
-    min_price: 150
-    max_price: 1000
-    min_profit: 350
-    suspicious_below: 400
-    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
-    brands:
-      Maison Margiela: 1050  # median: tröjor ~1 100 kr, jackor ~2 900 kr
-      Maison Martin Margiela: 1050
-      MM6: ignorera
-      H&M: ignorera         # samarbetet med H&M är billigare
