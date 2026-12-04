@@ -912,74 +912,6 @@ searches:
       Jack & Jones: ignorera
       ASOS: ignorera
 
-  - name: Napapijri Skidoo
-    query: napapijri
-    catalog: [1206]
-    tags: [Jacka]
-    require_keywords: [skidoo, rainforest]
-    max_price: 600
-    min_profit: 250
-    brands:
-      Napapijri: 750        # Napapijri: flest sparade annonser av alla mätta märken
-
-  - name: Carhartt workwear
-    query: carhartt
-    catalog: [1206]
-    tags: [Jacka]
-    require_keywords: [detroit, active, michigan, chore, santa fe, vintage, made in usa, arctic, sherpa, og]
-    exclude_keywords: [bluza, hoodie, sweatshirt, fleece, polar, style, styl, w stylu, type, inspo]
-    max_price: 650
-    min_profit: 280
-    suspicious_below: 200
-    brands:
-      Carhartt: 700         # Detroit/Michigan/Active och vintage, median ~760 kr
-
-  - name: Norrøna
-    query: norrona
-    catalog: [1206]
-    tags: [Jacka]
-    require_keywords: [gore-tex, goretex, falketind, lofoten, trollveggen, svalbard, narvik, lyngen, tamok, recon, dri3,
-                       dri1, down, dun, puchowa, primaloft, parka]
-    max_price: 1400
-    min_profit: 350
-    brands:
-      Norrøna: 1200         # skal- och dunjackor
-    premium_keywords:       # fleece och västar är värda mindre
-      warm1: -550
-      warm2: -450
-      warm3: -350
-      fleece: -550
-      polar: -550
-      bluza: -550
-      vest: -400
-      väst: -400
-      kamizelka: -400
-      bezrękawnik: -400
-      gilet: -400
-
-  - name: The North Face Nuptse
-    query: north face nuptse
-    catalog: [1206]
-    tags: [Dunjacka]
-    require_keywords: [nuptse]
-    exclude_keywords: [naszywka, naszywki, patch, patches, tygmärke]
-    min_price: 250
-    max_price: 850
-    min_profit: 400
-    suspicious_below: 500   # Nuptse kopieras mycket – kolla äktheten
-    brands:
-      The North Face: 1100  # median ~1 280 kr, undre kvartil ~1 000 kr
-    premium_keywords:
-      "1996": 150
-      "800": 100
-      vest: -350
-      väst: -350
-      dunväst: -350
-      dunvest: -350
-      kamizelka: -350
-      bezrękawnik: -350
-      gilet: -350
-
   - name: Stüssy tröjor
     query: stussy
     catalog: [79]
@@ -1014,58 +946,6 @@ searches:
   # modellnamnet måste stå i titeln (require_keywords). Kopior är vanliga på skor –
   # "suspicious_below" flaggar misstänkt låga priser.
 
-  - name: New Balance 9060
-    query: new balance 9060
-    catalog: [1231]
-    tags: [Skor]
-    require_keywords: ["9060"]
-    min_price: 150
-    max_price: 650
-    min_profit: 250
-    suspicious_below: 400
-    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
-    brands:
-      New Balance: 790      # median ~890 kr, undre kvartil ~690 kr, ~18 nya per dygn
-
-  - name: Asics Gel-Kayano 14
-    query: asics kayano 14
-    catalog: [1231]
-    tags: [Skor]
-    require_keywords: [kayano 14]
-    min_price: 150
-    max_price: 570
-    min_profit: 180
-    suspicious_below: 300
-    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
-    brands:
-      Asics: 670            # median ~770 kr, undre kvartil ~560 kr
-
-  - name: Asics Gel-NYC
-    query: asics gel nyc
-    catalog: [1231]
-    tags: [Skor]
-    require_keywords: [nyc]
-    min_price: 150
-    max_price: 520
-    min_profit: 170
-    suspicious_below: 280
-    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
-    brands:
-      Asics: 620            # median ~700 kr, undre kvartil ~500 kr
-
-  - name: Salomon XT-6
-    query: salomon xt-6
-    catalog: [1231]
-    tags: [Skor]
-    require_keywords: [xt-6]
-    min_price: 200
-    max_price: 670
-    min_profit: 250
-    suspicious_below: 400
-    exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
-    brands:
-      Salomon: 810          # median ~920 kr, undre kvartil ~640 kr
-
   - name: Adidas Samba
     query: adidas samba
     catalog: [1231]
@@ -1096,58 +976,6 @@ searches:
     premium_keywords:
       tl: 150               # Shox TL – många ligger kvar runt 400 kr, så inte mer
 
-  - name: Paraboot
-    query: paraboot
-    catalog: [1231]
-    tags: [Skor]
-    min_price: 400
-    max_price: 1900
-    min_profit: 450
-    suspicious_below: 700
-    brands:
-      Paraboot: 2000        # median ~2 400 kr, undre kvartil ~1 670 kr
-
-  - name: Red Wing
-    query: red wing
-    catalog: [1231]
-    tags: [Skor]
-    min_price: 300
-    max_price: 1250
-    min_profit: 400
-    suspicious_below: 500
-    exclude_keywords: [s1, s1p, s2, s3, robocze, arbetsskor, skyddsskor, safety]  # skyddsskor är billigare
-    brands:
-      Red Wing: 1400        # median ~1 600 kr, undre kvartil ~1 000 kr
-
-  - name: Dr. Martens
-    query: dr martens
-    catalog: [1231]
-    tags: [Skor]
-    min_price: 150
-    max_price: 600
-    min_profit: 290
-    exclude_keywords: [endast kartong, bara kartong, only box, box only]
-    brands:
-      Dr. Martens: 690      # median ~790 kr, undre kvartil ~510 kr, ~30 nya per dygn
-    premium_keywords:
-      made in england: 300
-
-  - name: Rick Owens skor
-    query: rick owens
-    catalog: [1231]
-    tags: [Skor]
-    min_price: 300
-    max_price: 1500
-    min_profit: 600
-    suspicious_below: 700
-    exclude_keywords: [style, stil, styl, w stylu, type, inspo]  # "Rick Owens style" är inte äkta
-    brands:
-      Rick Owens: 1600      # median ~1 860 kr, undre kvartil ~1 100 kr (även DRKSHDW)
-      Converse x Rick Owens: {resale: 1000, max_price: 500}
-    premium_keywords:
-      converse: -600        # Converse-samarbetet är billigare, även när märket står som Rick Owens
-      convers: -600
-
   - name: Maison Margiela skor
     query: margiela
     catalog: [1231]
@@ -1169,18 +997,6 @@ searches:
   # Ett säljvärde för alla plaggen i sökningen – jackorna är oftast värda mer, så de
   # räknas försiktigt.
 
-  - name: Rick Owens kläder
-    query: rick owens
-    catalog: [1206, 79, 257]
-    tags: [Archive]
-    min_price: 200
-    max_price: 1500
-    min_profit: 550
-    suspicious_below: 600
-    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
-    brands:
-      Rick Owens: 1600      # median: jackor ~4 000 kr, tröjor ~1 500 kr, jeans ~1 800 kr
-
   - name: Maison Margiela kläder
     query: margiela
     catalog: [1206, 79]
@@ -1195,14 +1011,3 @@ searches:
       Maison Martin Margiela: 1050
       MM6: ignorera
       H&M: ignorera         # samarbetet med H&M är billigare
-
-  - name: Our Legacy
-    query: our legacy
-    catalog: [1206, 79, 257]
-    tags: [Archive]
-    min_price: 150
-    max_price: 800
-    min_profit: 280
-    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
-    brands:
-      Our Legacy: 820       # median: jackor ~1 140 kr, tröjor ~800 kr, jeans ~930 kr

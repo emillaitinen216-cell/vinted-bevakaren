@@ -12,18 +12,16 @@ Färdiga sökningar finns för:
 - **Fältjackor:** hela kategorin *Militär- och bruksjackor* (Stone Island,
   C.P. Company, Ralph Lauren, Acne Studios, Barbour, Fjällräven), Barbour och
   "field jacket"/M65
-- **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Patagonia,
-  Moose Knuckles och The North Face Nuptse
+- **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Patagonia och
+  Moose Knuckles
 - **Jackor och rockar:** Barbour (quiltade och vaxjackor), Stone Island, C.P. Company,
-  Burberry, Arc'teryx, Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg, Hollister,
-  Carhartt (Detroit, Michigan, Active och vintage), Napapijri Skidoo, Norrøna (skal och dun)
+  Burberry, Arc'teryx, Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg, Hollister
   och vintage fårskinnsjackor
 - **Tröjor, hoodies och skjortor:** Moncler, Acne Studios, C.P. Company, Ami Paris,
   Stone Island, Burberry, Ralph Lauren (även quarter-zip och kabelstickat), J.Lindeberg,
   Abercrombie & Fitch, Hollister, Stüssy och Patagonia (fleece)
-- **Skor:** New Balance 9060, Asics Gel-Kayano 14 och Gel-NYC, Salomon XT-6, Adidas
-  Samba, Nike Shox, Paraboot, Red Wing, Dr. Martens, Rick Owens och Maison Margiela
-- **Archive:** Rick Owens, Maison Margiela och Our Legacy (jackor, tröjor och jeans)
+- **Skor:** Adidas Samba, Nike Shox och Maison Margiela
+- **Archive:** Maison Margiela (jackor och tröjor)
 
 För varje annons räknar boten ut en ungefärlig vinst:
 
@@ -53,7 +51,7 @@ Varje notis får också hashtaggar för märke och kategori, till exempel
 Telegram ser du alla notiser med samma tagg, så att du kan bläddra märke för
 märke. Kategorierna ställs in med `tags` i `config.yaml`.
 
-Märken som ofta kopieras (Moncler, Canada Goose, Stone Island, Rick Owens …) får
+Märken som ofta kopieras (Moncler, Canada Goose, Stone Island, Maison Margiela …) får
 **⚠️ Misstänkt lågt pris** när priset är under `suspicious_below`. Kontrollera
 äktheten innan du köper. Tryck på **🔍 Legitcheck** under ett fynd för att få
 en riskbedömning och en checklista för märket (se
@@ -546,7 +544,7 @@ Alla sökningar finns i `config.yaml`. Ett exempel:
   för Moncler och Canada Goose, där de allra billigaste nästan alltid är kopior.
 - **sizes:** `[W32, W33, M]` begränsar sökningen till vissa storlekar.
 - **require_keywords:** `[9060]` – minst ett av orden måste stå i titeln. Används för
-  skomodeller, så att sökningen "New Balance 9060" inte tar andra New Balance-skor.
+  skomodeller, så att sökningen "Nike Shox" inte tar andra Nike-skor.
   Mellanslag och bindestreck spelar ingen roll ("XT-6" = "xt 6" = "XT6").
 - **premium_keywords** höjer säljvärdet när ett ord finns i titeln. Negativa
   värden sänker det.
