@@ -58,6 +58,7 @@ def main(path: str) -> dict:
         "senaste": (rows("SELECT MAX(ts) FROM join_requests") or [(None,)])[0][0],
         "länkar": [v for _, v in rows("SELECT key, value FROM settings WHERE key LIKE 'join:link:%'")],
         "betalinfo_satt": bool((rows("SELECT value FROM settings WHERE key = 'join:payinfo'") or [("",)])[0][0]),
+        "betalinfo": (rows("SELECT value FROM settings WHERE key = 'join:payinfo'") or [("",)])[0][0],
         "ansökningschatt_satt": bool(rows("SELECT 1 FROM settings WHERE key = 'join:admin_chat' AND value != ''")),
         "ägare_känd": bool(rows("SELECT 1 FROM settings WHERE key LIKE '%owner%' AND value != ''")),
         "medlemskap": dict(rows("SELECT plan, COUNT(*) FROM memberships GROUP BY plan")),
