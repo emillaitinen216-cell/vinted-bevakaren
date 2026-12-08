@@ -3508,7 +3508,10 @@ class DiscordSetupTests(unittest.TestCase):
 
     def test_vip_count_is_shown_in_discord(self):
         store, _ = self.store()
-        api, calls = self.fake_discord([{"id": "70", "type": 2, "name": "💎 VIP-medlemmar: –"}])
+        api, calls = self.fake_discord([{"id": "70", "type": 2, "name": "💎 VIP-medlemmar: –"},
+                                        {"id": "58", "type": 0, "name": "guide"}])
+        guide = api("tok", "POST", "/channels/58/messages", {"content": "# Guiden\n💎 **Just nu – VIP-medlemmar** i gruppen."})
+        api("tok", "PUT", f"/channels/58/pins/{guide['id']}")
         tg_calls = []
 
         def telegram(url, payload, timeout=20):
@@ -3527,6 +3530,8 @@ class DiscordSetupTests(unittest.TestCase):
             self.assertEqual(bot.discord_vip_count(now=1_002_000), 23)
         renames = [p["name"] for m, path, p in calls if m == "PATCH" and path == "/channels/70"]
         self.assertEqual(renames, ["💎 VIP-medlemmar: 23"])                     # bara när siffran ändrats
+        edits = [p["content"] for m, path, p in calls if m == "PATCH" and path == f"/channels/58/messages/{guide['id']}"]
+        self.assertEqual(edits, ["# Guiden\n💎 **Just nu 23 VIP-medlemmar** i gruppen."])  # raden i #guide, en gång
 
     def test_more_than_50_brands_are_split_into_categories(self):
         import discord_setup

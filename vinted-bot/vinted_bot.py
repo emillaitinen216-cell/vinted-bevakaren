@@ -818,6 +818,11 @@ DISCORD_INVITER_ROLE = "🎟️ Inbjudare"
 DISCORD_MEMBER_ROLE = "✅ Medlem"   # ges när man läst #guide och reagerat med ✅ – då syns resten av servern
 GATE_EMOJI = "✅"
 VIP_COUNT_PREFIX = "💎 VIP-medlemmar"  # röstkanalen överst i Discord som visar antalet (ingen kan gå in i den)
+VIP_COUNT_LINE = re.compile(r"💎 \*\*Just nu [^*\n]* VIP-medlemmar\*\*")  # raden i #guide som boten håller aktuell
+
+
+def vip_count_text(count) -> str:
+    return f"💎 **Just nu {count} VIP-medlemmar**"
 GATE_MARK = "Har du läst guiden?"  # det fästa meddelandet i #guide som man reagerar på
 # Roller man väljer själv genom att reagera i #välj-roller: emoji -> roll.
 REACTION_ROLES = {
@@ -5242,13 +5247,17 @@ class Bot:
         count = self.vip_member_count()
         if count is None:
             return None
+        try:
+            self.vip_count_in_guide(token, count)
+        except NotifyError as e:
+            log.warning("Discord: kunde inte uppdatera antalet i #guide (%s)", e.status)
         channel = self.store.get_setting("discord:channel:vipcount")
         if not channel:
             guild = discord_guild(token)
             found = [c for c in (discord_api(token, "GET", f"/guilds/{guild}/channels") if guild else None) or []
                      if str(c.get("name") or "").startswith(VIP_COUNT_PREFIX)]
             if not found:
-                return None  # kör Bygg Discord-servern
+                return count  # ingen räknarkanal – kör Bygg Discord-servern
             channel = str(found[0]["id"])
             self.store.set_setting("discord:channel:vipcount", channel)
         name = f"{VIP_COUNT_PREFIX}: {count}"
@@ -5262,6 +5271,20 @@ class Bot:
             self.store.set_setting("discord:vipcount:name", name)
             log.info("Discord: VIP-medlemmar: %d", count)
         return count
+
+    def vip_count_in_guide(self, token: str, count: int) -> bool:
+        """Byter siffran på raden "💎 Just nu … VIP-medlemmar" i den fästa guiden i #guide."""
+        channel = self.discord_channel_id(token, "guide")
+        if not channel:
+            return False
+        for msg in discord_api(token, "GET", f"/channels/{channel}/pins") or []:
+            text = str(msg.get("content") or "")
+            if (msg.get("author") or {}).get("bot") and VIP_COUNT_LINE.search(text):
+                new = VIP_COUNT_LINE.sub(vip_count_text(count), text, count=1)
+                if new != text:
+                    discord_api(token, "PATCH", f"/channels/{channel}/messages/{msg['id']}", {"content": new})
+                return True
+        return False
 
     def discord_giveaway(self, now: datetime | None = None) -> str | None:
         """Veckans giveaway i #giveaway: man reagerar med 🎉, varje inbjuden vän under veckan ger en extra lott.

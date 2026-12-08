@@ -86,6 +86,8 @@ GUIDE = [
         "**Underprisade märkesplagg från Vinted, direkt i mobilen.** En bot söker igenom Vinted dygnet runt och "
         "skickar plagg som går att köpa billigt och sälja vidare med vinst – med pris, uträknad vinst och kopierisk.",
         "",
+        vb.vip_count_text("–") + " i Telegram-gruppen – och fler blir det varje vecka.",
+        "",
         "## Så funkar det",
         "**1. Boten hittar fyndet.** 51 sökningar på herrkläder och skor, var tionde minut. Toppmärkena söks oftare.",
         "**2. Du får det i Telegram.** I rätt flik, med vinsten räknad efter köparskydd och frakt.",
@@ -413,6 +415,8 @@ def refresh_guide(token: str, channels: dict[str, str], api) -> None:
             text = text.replace(f"<#{other}>", f"<#{cid}>")
         if n < len(pins):
             msg = pins[n]
+            if (have := vb.VIP_COUNT_LINE.search(str(msg.get("content") or ""))):
+                text = vb.VIP_COUNT_LINE.sub(have.group(0), text, count=1)  # behåll siffran som boten satt
             if str(msg.get("content") or "") != text[:2000]:
                 api(token, "PATCH", f"/channels/{channel}/messages/{msg['id']}", {"content": text[:2000]})
         else:
