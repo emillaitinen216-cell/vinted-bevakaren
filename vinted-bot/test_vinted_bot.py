@@ -3381,7 +3381,7 @@ class DiscordSetupTests(unittest.TestCase):
         import discord_setup
         api, calls = self.fake_discord()
         created = discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0)
-        self.assertEqual(created, ["välkommen", "regler", "vip-telegram", "giveaway", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
+        self.assertEqual(created, ["guide", "välkommen", "regler", "vip-telegram", "giveaway", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
                                    "mina-vinster", "köp-sälj-byt", "tips", "köp-vip", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack"])
         made = {p["name"]: p for m, path, p in calls if m == "POST" and path.endswith("/channels")}
         self.assertEqual(made["regler"]["permission_overwrites"],
@@ -3398,7 +3398,12 @@ class DiscordSetupTests(unittest.TestCase):
         rules = [p["name"] for m, path, p in calls if path.endswith("/auto-moderation/rules") and m == "POST"]
         self.assertEqual(rules, ["Spam", "Massnämningar", "Bedrägerilänkar", "Grova ord"])
         posts = [p["content"] for m, path, p in calls if m == "POST" and path.endswith("/messages")]
-        vip = next(t for t in posts if "VIP" in t)
+        vip = next(t for t in posts if "Ansök här" in t)
+        guide = posts[:3]                                                  # #guide skapas först
+        self.assertTrue(guide[0].startswith("# 📖 VintedSnipes"))
+        self.assertEqual(len(guide), 3)                                    # guiden i #guide: tre fästa meddelanden
+        self.assertTrue(all(len(t) <= 2000 for t in guide))
+        self.assertNotIn("<#köp-vip>", "".join(guide))                     # kanallänkarna är riktiga
         self.assertIn("https://t.me/+ansok", vip)
         self.assertNotIn("<#sålda-fynd>", vip)                              # blev en riktig kanallänk
         self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/pins/" in c[1]]), len(posts))  # alla fästs

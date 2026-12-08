@@ -79,10 +79,90 @@ def vip_text(link: str) -> str:
     ])
 
 
+GUIDE = [
+    "\n".join([
+        "# 📖 VintedSnipes – guiden",
+        "**Underprisade märkesplagg från Vinted, direkt i mobilen.** En bot söker igenom Vinted dygnet runt och "
+        "skickar plagg som går att köpa billigt och sälja vidare med vinst – med pris, uträknad vinst och kopierisk.",
+        "",
+        "## Så funkar det",
+        "**1. Boten hittar fyndet.** 51 sökningar på herrkläder och skor, var tionde minut. Toppmärkena söks oftare.",
+        "**2. Du får det i Telegram.** I rätt flik, med vinsten räknad efter köparskydd och frakt.",
+        "**3. Du köper och säljer vidare.** Med legitcheck, prisförslag och en färdig annonstext.",
+        "",
+        "## Ett fynd ser ut så här (exempel)",
+        "> 🔥 **Moncler – 900 kr (≈ +1 100 kr)**",
+        "> Moncler Maya dunjacka herr L",
+        "> 💰 900 kr · 953 kr inkl. köparskydd + ~49 kr frakt",
+        "> 📈 Säljvärde ≈ 2 100 kr → vinst ≈ 1 100 kr",
+        "> 🟢 Låg kopierisk – 42 omdömen, 9 bilder",
+        "> [Öppna på Vinted] [🔍 Legitcheck] [🙋 Jag tar den] [📝 Säljtext]",
+        "",
+        "🟢🟡🔴 kopierisk · ⚠️ misstänkt lågt pris · ⚡ märket säljs snabbt · 📉 prissänkt · ❌ SÅLD när det är sålt",
+        "",
+        "## Fynden säljer",
+        "Två veckor i november–december: **~100 fynd per dygn**, **35 % sålda inom ett dygn**, hälften av de sålda "
+        "inom **~3 timmar**, **~350 kr** uppskattad vinst per fynd i snitt. Vinsten är en uppskattning, ingen garanti.",
+    ]),
+    "\n".join([
+        "## Telegram-gruppen",
+        "Fynden kommer i flikar efter plagg: **Dunjackor, Jackor, Jeans, Tröjor & skjortor, Skor**. Varje märke har "
+        "också en egen flik (utan ljud), så att du kan följa bara dina märken.",
+        "⭐ **Dagens bästa** – dygnets 5 bästa fynd kl. 20 och veckorapport på söndagar",
+        "💰 **Prischeck** – skriv ett plagg och få vad det kostar på Vinted",
+        "📊 **Statistik** – vilka märken som säljs snabbast och med störst vinst",
+        "📈 **Resell Guide** – köpa rätt, fota, sätta pris och sälja snabbt",
+        "🏆 **Vinster** – medlemmarnas vinster och månadens topplista",
+        "",
+        "## Märkena",
+        "**Dunjackor:** Moncler ⚡, Canada Goose ⚡, Parajumpers ⚡, Arc'teryx, Colmar, Moose Knuckles, Patagonia",
+        "**Jackor:** Stone Island ⚡, C.P. Company ⚡, Arc'teryx ⚡, Barbour, Burberry, Acne Studios, Fjällräven, Herno, "
+        "Hollister, J.Lindeberg, Maison Margiela, Patagonia, Ralph Lauren, Woolrich, vintage fårskinnsjackor",
+        "**Jeans:** Nudie Jeans, Diesel, Dondup, Evisu, Jacob Cohën, Levi's, Replay, Rock Revival, Tramarossa, "
+        "True Religion, bootcut och selvedge",
+        "**Tröjor & skjortor:** Ralph Lauren ⚡, Stone Island ⚡, Moncler, C.P. Company, Burberry, Acne Studios, Ami Paris, "
+        "Abercrombie & Fitch, Hollister, J.Lindeberg, Maison Margiela, Patagonia, Stüssy, Superdry",
+        "**Skor:** Maison Margiela, Valentino, Lanvin, Nike Shox",
+        "⚡ = söks extra ofta",
+        "",
+        "## Dina egna verktyg i Telegram",
+        "`/bevaka Moncler L` – ditt märke och din storlek, privat med ljud",
+        "`/bevaka Carhartt max 600` – vilket märke som helst, boten söker själv",
+        "`/följ` + länk – besked när priset sänks eller annonsen säljs",
+        "`/legit` + länk – riskbedömning av vilken annons som helst",
+        "`/pris Moncler Maya` – vad plagget kostar just nu",
+        "📝 **Säljtext** – färdig annonstext med prisförslag under varje fynd",
+    ]),
+    "\n".join([
+        "## Discord – gratis och 💎 VIP",
+        "**Gratis för alla:** prischeck i <#prischeck> och legitcheck i <#legit-check> (3 per dag), sålda fynd i "
+        "<#sålda-fynd>, snack, tips och vinster, och veckans giveaway i <#giveaway> där du kan vinna en månads VIP.",
+        "**💎 VIP:** alla fynd live i <#vip-fynd> och en kanal per märke, obegränsad pris- och legitcheck, färdig "
+        "annonstext i <#vip-säljhjälp>, marknadsrapport varje måndag – och Telegram-gruppen med allt ovan.",
+        "🎟️ Bjud in 5 vänner som går med här, så får du VIP för **halva priset** (se <#bjud-in>).",
+        "",
+        "## Bli medlem",
+        "**Direkt här i Discord:** skriv **köp** i <#köp-vip>. Boten öppnar en privat tråd med pris och betalning, och "
+        "när betalningen är godkänd får du inbjudan till Telegram-gruppen där.",
+        "**Via Telegram:** ansökningslänken i <#vip-telegram>. Boten skriver till dig med pris och hur du betalar.",
+        "Priset får du innan du betalar något. Har du en rabattkod (VIP50-…) skriver du den först.",
+        "",
+        "## Bra att veta",
+        "• Gör alltid en legitcheck och be om bilder på etiketter innan du köper.",
+        "• Betala alltid med **Köp nu** på Vinted – aldrig Swish eller länkar i chatten.",
+        "• Tryck 🙋 **Jag tar den** innan du köper, så att inte två köper samma plagg.",
+        "• Vinted rapporterar den som säljer minst 30 saker eller för minst 2 000 euro per år till Skatteverket.",
+        "",
+        "-# VintedSnipes är fristående och inte kopplat till Vinted. Vinsterna är uppskattningar, inga löften.",
+    ]),
+]
+
+
 def layout(link: str) -> list[tuple[str, list[tuple[str, str, bool, str]]]]:
     """[(kategori, [(kanal, ämnesrad, bara läsa, text som fästs)])]."""
     return [
         ("📌 INFO", [
+            ("guide", "Vad VintedSnipes är och vad vi erbjuder", True, GUIDE),
             ("välkommen", "Börja här", True, "\n".join([
                 "👋 **Välkommen till communityn för resellers!**",
                 "",
@@ -282,14 +362,15 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
             if text:
                 texts.append((name, text))
     for name, text in texts:  # efter att alla kanaler finns, så att länkarna mellan dem fungerar
-        body = text
-        for other, cid in channels.items():
-            body = body.replace(f"<#{other}>", f"<#{cid}>")
-        msg = api(token, "POST", f"/channels/{channels[name]}/messages", {"content": body[:2000]})
-        try:
-            api(token, "PUT", f"/channels/{channels[name]}/pins/{msg['id']}")
-        except vb.NotifyError:
-            pass  # fästa är bara en bonus
+        for body in (text if isinstance(text, list) else [text]):  # en lista = flera meddelanden (t.ex. #guide)
+            for other, cid in channels.items():
+                body = body.replace(f"<#{other}>", f"<#{cid}>")
+            msg = api(token, "POST", f"/channels/{channels[name]}/messages",
+                      {"content": body[:2000], "flags": 4})  # 4 = utan förhandsvisning av länkar
+            try:
+                api(token, "PUT", f"/channels/{channels[name]}/pins/{msg['id']}")
+            except vb.NotifyError:
+                pass  # fästa är bara en bonus
         if name == "välj-roller":  # boten reagerar först, så att man bara behöver trycka
             for emoji in vb.REACTION_ROLES:
                 try:
