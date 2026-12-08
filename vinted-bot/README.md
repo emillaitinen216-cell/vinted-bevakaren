@@ -467,6 +467,12 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   koden (`DC-…`) i #verifiera. De får då rollen 💎 VIP (guld, visas för sig) och ser den
   dolda kanalen #vip-snack. Koden tas bort direkt. En gång per dag tas rollen bort från dem
   som inte längre är med i Telegram-gruppen.
+- **📖 Läs guiden först:** #guide (låst, högst upp) beskriver VintedSnipes, märkena, verktygen och
+  priset. Nya medlemmar ser bara #guide tills de reagerat med ✅ under den – då ger boten rollen
+  ✅ Medlem och resten av servern syns (inom en halv minut medan boten kör). Alla som redan var med
+  får rollen när servern låses. Låsningen kräver **Server Members Intent** (Developer Portal › Bot ›
+  Privileged Gateway Intents); utan den låses servern inte. Ändras texten i `GUIDE` i
+  `discord_setup.py` uppdaterar Bygg Discord-servern de fästa meddelandena.
 - **💳 Köp VIP i Discord:** i #köp-vip skriver man *köp*. Boten tar bort meddelandet och öppnar
   en privat tråd (bara köparen och du ser den) med priset från `/betalinfo`. Köparen skickar en
   skärmdump på betalningen i tråden, och den kommer till din ansökningschatt i Telegram med

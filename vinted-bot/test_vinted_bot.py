@@ -3354,25 +3354,49 @@ class DiscordSetupTests(unittest.TestCase):
             self.assertEqual(vb.discord_api("tok", "GET", "/users/@me/guilds"), [{"id": "9"}])
         sleep.assert_called_once_with(0.7)
 
-    def fake_discord(self, existing=()):
+    def fake_discord(self, existing=(), members=()):
         calls, ids = [], iter(range(1000, 2000))
         channels = list(existing)
-        made_lists: dict = {}
+        made_lists: dict = {"/guilds/9/roles": [{"id": "9", "name": "@everyone", "permissions": str(1 << 10 | 1 << 11)}]}
+        messages: dict = {}
+        pins: dict = {}
 
         def api(token, method, path, payload=None, timeout=20):
             calls.append((method, path, payload))
+            parts = path.split("?")[0].split("/")
             if path == "/users/@me/guilds":
                 return [{"id": "9"}]
+            if method == "GET" and path.startswith("/guilds/9/members?"):
+                return list(members)
             if method == "GET" and path.endswith("/channels"):
                 return channels
             if method == "GET" and path in made_lists:
                 return made_lists[path]
+            if method == "GET" and len(parts) == 4 and parts[3] == "pins":
+                return pins.get(parts[2], [])
+            if method == "GET" and len(parts) == 3 and parts[1] == "channels":
+                return next((c for c in channels if c["id"] == parts[2]), None)
+            if method == "PUT" and len(parts) == 5 and parts[3] == "pins":
+                pins.setdefault(parts[2], []).append(messages[parts[4]])
+            if method == "PUT" and len(parts) == 5 and parts[3] == "permissions":
+                channel = next(c for c in channels if c["id"] == parts[2])
+                channel["permission_overwrites"] = [o for o in channel.get("permission_overwrites") or []
+                                                    if o["id"] != parts[4]] + [{"id": parts[4], **payload}]
+            if method == "PUT" and "/reactions/" in path and path.endswith("/@me") and parts[4] in messages:
+                messages[parts[4]]["reactions"] = [{"me": True}]
+            if method == "PATCH" and len(parts) == 5 and parts[3] == "messages":
+                messages[parts[4]]["content"] = payload["content"]
+            if method == "PATCH" and path == "/guilds/9/roles/9":
+                made_lists["/guilds/9/roles"][0]["permissions"] = payload["permissions"]
             if method == "POST":
                 made = {"id": str(next(ids)), **(payload or {})}
                 if path.endswith("/channels"):
                     channels.append(made)
                 elif path.endswith(("/roles", "/rules")):
                     made_lists.setdefault(path, []).append(made)
+                elif path.endswith("/messages"):
+                    made["author"] = {"bot": True}
+                    messages[made["id"]] = made
                 return made
             return None
         return api, calls
@@ -3407,7 +3431,7 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertIn("https://t.me/+ansok", vip)
         self.assertNotIn("<#sålda-fynd>", vip)                              # blev en riktig kanallänk
         self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/pins/" in c[1]]), len(posts))  # alla fästs
-        self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/reactions/" in c[1]]), len(vb.REACTION_ROLES))
+        self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/reactions/" in c[1]]), len(vb.REACTION_ROLES) + 1)  # + ✅ under guiden
         calls.clear()
         self.assertEqual(discord_setup.build("tok", None, "", api=api, pause=0), [])    # andra gången: inget nytt
         self.assertEqual([c for c in calls if c[0] != "GET"], [])
@@ -3427,6 +3451,57 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertEqual(created, ["stone-island"])
         self.assertEqual([path for m, path, p in calls if m == "DELETE"], [f"/channels/{made['moncler']['id']}"])
         self.assertEqual([p for m, path, p in calls if m == "PATCH"], [])
+
+    def test_server_is_locked_until_the_guide_is_read(self):
+        import discord_setup
+        members = [{"user": {"id": "7"}, "roles": []}, {"user": {"id": "8", "bot": True}, "roles": []}]
+        api, calls = self.fake_discord(members=members)
+        discord_setup.build("tok", None, "", api=api, pause=0)
+        member_role = next(p for m, path, p in calls if m == "POST" and path == "/guilds/9/roles"
+                           and p["name"] == vb.DISCORD_MEMBER_ROLE)
+        self.assertTrue(int(member_role["permissions"]) & discord_setup.VIEW)       # rollen ser servern
+        role_id = next(r["id"] for r in api("tok", "GET", "/guilds/9/roles") if r["name"] == vb.DISCORD_MEMBER_ROLE)
+        self.assertIn(("PUT", f"/guilds/9/members/7/roles/{role_id}", None), calls)  # den som redan var med
+        self.assertNotIn(("PUT", f"/guilds/9/members/8/roles/{role_id}", None), calls)
+        everyone = api("tok", "GET", "/guilds/9/roles")[0]
+        self.assertFalse(int(everyone["permissions"]) & discord_setup.VIEW)          # nya ser inget …
+        guide = next(c for c in api("tok", "GET", "/guilds/9/channels") if c["name"] == "guide")
+        self.assertIn({"id": "9", "type": 0, "allow": str(discord_setup.VIEW | discord_setup.HISTORY),
+                       "deny": str(discord_setup.READ_ONLY)}, guide["permission_overwrites"])  # … utom #guide
+        texts = [p["content"] for m, path, p in calls if m == "POST" and path == f"/channels/{guide['id']}/messages"]
+        self.assertEqual(len(texts), 4)
+        self.assertIn("150 kr", texts[2])
+        self.assertIn(vb.GATE_MARK, texts[3])
+
+    def test_lock_is_skipped_when_members_cannot_be_read(self):
+        import discord_setup
+        api, calls = self.fake_discord()
+
+        def no_members(token, method, path, payload=None, timeout=20):
+            if path.startswith("/guilds/9/members?"):
+                raise vb.NotifyError(403, '{"message": "Missing Access"}')
+            return api(token, method, path, payload, timeout)
+        with mock.patch("builtins.print"):
+            discord_setup.build("tok", None, "", api=no_members, pause=0)
+        self.assertTrue(int(api("tok", "GET", "/guilds/9/roles")[0]["permissions"]) & discord_setup.VIEW)  # inget låst
+
+    def test_reading_the_guide_unlocks_the_server(self):
+        store, listener, inbox, calls = self.discord_listener([{"id": "58", "type": 0, "name": "guide"}])
+        store.set_setting("discord:gate:message", "500")
+        store.set_setting("discord:member_role", "77")
+        base = listener.api
+
+        def api(token, method, path, payload=None, timeout=20):
+            if "/reactions/" in path and method == "GET":
+                calls.append((method, path, payload))
+                return [{"id": "7"}, {"id": "99", "bot": True}] if "after=0" in path else []
+            return base(token, method, path, payload, timeout)
+        listener.api = api
+        listener.poll(store)
+        listener.next_gate = 0
+        listener.poll(store)
+        grants = [path for m, path, p in calls if m == "PUT" and path.endswith("/roles/77")]
+        self.assertEqual(grants, ["/guilds/9/members/7/roles/77"])                    # en gång, inte för boten
 
     def test_more_than_50_brands_are_split_into_categories(self):
         import discord_setup

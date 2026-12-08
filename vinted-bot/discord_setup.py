@@ -141,11 +141,15 @@ GUIDE = [
         "annonstext i <#vip-säljhjälp>, marknadsrapport varje måndag – och Telegram-gruppen med allt ovan.",
         "🎟️ Bjud in 5 vänner som går med här, så får du VIP för **halva priset** (se <#bjud-in>).",
         "",
+        "## Pris",
+        "💎 **VIP kostar 150 kr** (Swish). Med en rabattkod från <#bjud-in> betalar du **75 kr**. "
+        "Exakt hur du betalar får du i tråden eller i ansökan.",
+        "",
         "## Bli medlem",
         "**Direkt här i Discord:** skriv **köp** i <#köp-vip>. Boten öppnar en privat tråd med pris och betalning, och "
         "när betalningen är godkänd får du inbjudan till Telegram-gruppen där.",
         "**Via Telegram:** ansökningslänken i <#vip-telegram>. Boten skriver till dig med pris och hur du betalar.",
-        "Priset får du innan du betalar något. Har du en rabattkod (VIP50-…) skriver du den först.",
+        "Har du en rabattkod (VIP50-…) skriver du den först.",
         "",
         "## Bra att veta",
         "• Gör alltid en legitcheck och be om bilder på etiketter innan du köper.",
@@ -154,6 +158,10 @@ GUIDE = [
         "• Vinted rapporterar den som säljer minst 30 saker eller för minst 2 000 euro per år till Skatteverket.",
         "",
         "-# VintedSnipes är fristående och inte kopplat till Vinted. Vinsterna är uppskattningar, inga löften.",
+    ]),
+    "\n".join([
+        f"## ✅ {vb.GATE_MARK}",
+        f"Reagera med {vb.GATE_EMOJI} här under, så låses resten av servern upp inom en halv minut.",
     ]),
 ]
 
@@ -315,7 +323,7 @@ def brand_categories(brands: list[str]) -> list[tuple[str, list[tuple[str, str, 
 
 
 def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause: float = 1.0,
-          brands: list[str] = ()) -> list[str]:
+          brands: list[str] = (), lock: bool = True) -> list[str]:
     """Skapar det som saknas. Returnerar namnen på kanalerna som skapades. brands: en VIP-kanal per märke
     (märkeskanaler för märken som inte längre bevakas tas bort)."""
     raw_api = api
@@ -379,8 +387,79 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
                 except vb.NotifyError:
                     pass
     remove_old_brand_channels(token, guild_id, existing, by_brand, api)
+    if "guide" in channels:
+        refresh_guide(token, channels, api)
+        if lock:
+            lock_server(token, guild_id, channels["guide"], api)
     automod(token, guild_id, api)
     return created
+
+
+def refresh_guide(token: str, channels: dict[str, str], api) -> None:
+    """Håller de fästa meddelandena i #guide likadana som GUIDE (t.ex. nytt pris), och ✅ under det sista."""
+    channel = channels["guide"]
+    pins = sorted((m for m in api(token, "GET", f"/channels/{channel}/pins") or [] if (m.get("author") or {}).get("bot")),
+                  key=lambda m: int(m["id"]))
+    gate = None
+    for n, text in enumerate(GUIDE):
+        for other, cid in channels.items():
+            text = text.replace(f"<#{other}>", f"<#{cid}>")
+        if n < len(pins):
+            msg = pins[n]
+            if str(msg.get("content") or "") != text[:2000]:
+                api(token, "PATCH", f"/channels/{channel}/messages/{msg['id']}", {"content": text[:2000]})
+        else:
+            msg = api(token, "POST", f"/channels/{channel}/messages", {"content": text[:2000], "flags": 4})
+            try:
+                api(token, "PUT", f"/channels/{channel}/pins/{msg['id']}")
+            except vb.NotifyError:
+                pass
+        gate = msg
+    if gate and not any(r.get("me") for r in gate.get("reactions") or []):
+        api(token, "PUT", f"/channels/{channel}/messages/{gate['id']}/reactions/{urllib.parse.quote(vb.GATE_EMOJI)}/@me")
+
+
+def lock_server(token: str, guild_id: str, guide: str, api) -> bool:
+    """Nya medlemmar ser bara #guide tills de reagerat med ✅ (då får de rollen ✅ Medlem av boten).
+    Alla som redan är med får rollen först, så att ingen blir utelåst. Kräver Server Members Intent."""
+    roles = api(token, "GET", f"/guilds/{guild_id}/roles") or []
+    everyone = next((r for r in roles if str(r.get("id")) == str(guild_id)), None)
+    if everyone is None:
+        return False
+    perms = int(everyone.get("permissions") or 0)
+    member_role = next((r for r in roles if r.get("name") == vb.DISCORD_MEMBER_ROLE), None)
+    if member_role is None:
+        member_role = api(token, "POST", f"/guilds/{guild_id}/roles", {
+            "name": vb.DISCORD_MEMBER_ROLE, "color": 0, "hoist": False, "mentionable": False,
+            "permissions": str(perms | VIEW)})
+        print(f"Skapade rollen {vb.DISCORD_MEMBER_ROLE}.")
+    role = str(member_role["id"])
+    members, after = [], "0"
+    try:
+        while True:
+            page = api(token, "GET", f"/guilds/{guild_id}/members?limit=1000&after={after}") or []
+            members += page
+            if len(page) < 1000:
+                break
+            after = str(page[-1]["user"]["id"])
+        for m in members:
+            user = m.get("user") or {}
+            if not user.get("bot") and role not in [str(r) for r in m.get("roles") or []]:
+                api(token, "PUT", f"/guilds/{guild_id}/members/{user['id']}/roles/{role}")
+    except vb.NotifyError as e:
+        print(f"Kunde inte ge alla medlemmar rollen {vb.DISCORD_MEMBER_ROLE} (Discord svarade {e.status}). Servern låstes "
+              "inte. Slå på Server Members Intent (Developer Portal › Bot › Privileged Gateway Intents) och kör igen.")
+        return False
+    want = {"id": str(guild_id), "type": 0, "allow": str(VIEW | HISTORY), "deny": str(READ_ONLY)}
+    channel = api(token, "GET", f"/channels/{guide}") or {}
+    have = next((o for o in channel.get("permission_overwrites") or [] if str(o.get("id")) == str(guild_id)), None)
+    if not have or (str(have.get("allow")), str(have.get("deny"))) != (want["allow"], want["deny"]):
+        api(token, "PUT", f"/channels/{guide}/permissions/{guild_id}", {k: want[k] for k in ("type", "allow", "deny")})
+    if perms & VIEW:
+        api(token, "PATCH", f"/guilds/{guild_id}/roles/{guild_id}", {"permissions": str(perms & ~VIEW)})
+        print(f"Servern är låst: nya medlemmar ser bara #guide tills de reagerat med {vb.GATE_EMOJI}. "
+              f"De {len(members)} som redan var med fick rollen {vb.DISCORD_MEMBER_ROLE}.")
+    return True
 
 
 def remove_old_brand_channels(token: str, guild_id: str, existing: list[dict], by_brand: list, api) -> list[str]:

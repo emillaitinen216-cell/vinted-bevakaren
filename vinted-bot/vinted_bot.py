@@ -815,6 +815,9 @@ def discord_channel(token: str, name: str, guild_id: str | None = None, api=None
 
 DISCORD_VIP_ROLE = "💎 VIP"
 DISCORD_INVITER_ROLE = "🎟️ Inbjudare"
+DISCORD_MEMBER_ROLE = "✅ Medlem"   # ges när man läst #guide och reagerat med ✅ – då syns resten av servern
+GATE_EMOJI = "✅"
+GATE_MARK = "Har du läst guiden?"  # det fästa meddelandet i #guide som man reagerar på
 # Roller man väljer själv genom att reagera i #välj-roller: emoji -> roll.
 REACTION_ROLES = {
     "🌱": "🌱 Nybörjare", "🔁": "🔁 Reseller", "🏆": "🏆 Proffs",
@@ -4079,6 +4082,7 @@ class DiscordListener:
         self.warned_empty = False
         self.guild_id: str | None = None
         self.next_invites = 0.0
+        self.next_gate = 0.0
         self.join_link = ""  # ansökningslänken (/lank), läses från databasen
         self.vip_cache: dict = {}
         self.telegram: "LegitListener | None" = None  # för att skicka köp till ägaren i Telegram
@@ -4165,10 +4169,62 @@ class DiscordListener:
                                     "(Developer Portal › Bot › Privileged Gateway Intents).")
                     continue
                 self.answer(role, message, text, channel, store)
+        if time.monotonic() >= self.next_gate:
+            self.next_gate = time.monotonic() + self.GATE_CHECK
+            self.sync_gate(store)
         if time.monotonic() >= self.next_threads:
             self.next_threads = time.monotonic() + self.THREAD_CHECK
             self.check_purchases(store)
         return True
+
+    # ---- Läs guiden först: ✅ under guiden i #guide låser upp resten av servern ----
+
+    GATE_CHECK = 15          # sekunder mellan kollarna av ✅ under guiden
+
+    def sync_gate(self, store: "Store") -> int:
+        """Ger rollen ✅ Medlem till alla som reagerat med ✅ under guiden. Rollen tas aldrig bort igen."""
+        channel, guild = self.channel(store, "guide"), self.guild()
+        if not channel or not guild:
+            return 0
+        message = store.get_setting("discord:gate:message")
+        if not message:
+            pins = self.api(self.token, "GET", f"/channels/{channel}/pins") or []
+            gate = next((m for m in pins if (m.get("author") or {}).get("bot") and GATE_MARK in str(m.get("content") or "")), None)
+            if not gate:
+                return 0
+            message = str(gate["id"])
+            store.set_setting("discord:gate:message", message)
+        role = store.get_setting("discord:member_role") or discord_role(self.token, guild, DISCORD_MEMBER_ROLE, api=self.api)
+        if not role:
+            return 0
+        store.set_setting("discord:member_role", role)
+        users, after = [], "0"
+        try:
+            while True:
+                page = self.api(self.token, "GET", f"/channels/{channel}/messages/{message}/reactions/"
+                                                   f"{urllib.parse.quote(GATE_EMOJI)}?limit=100&after={after}") or []
+                users += [str(u["id"]) for u in page if not u.get("bot")]
+                if len(page) < 100:
+                    break
+                after = str(page[-1]["id"])
+        except NotifyError as e:
+            if e.status == 404:
+                store.set_setting("discord:gate:message", "")  # meddelandet borttaget – leta igen
+                return 0
+            raise
+        done = set(json.loads(store.get_setting("discord:gate:done") or "[]"))
+        new = [u for u in users if u not in done]
+        for user in new:
+            try:
+                self.api(self.token, "PUT", f"/guilds/{guild}/members/{user}/roles/{role}")
+            except NotifyError as e:
+                if e.status != 404:  # 404: har lämnat servern
+                    raise
+            done.add(user)
+        if new:
+            store.set_setting("discord:gate:done", json.dumps(sorted(done)))
+            log.info("Discord: släppte in %d som läst guiden.", len(new))
+        return len(new)
 
     # ---- Köp VIP i Discord (#köp-vip → privat tråd → skärmdump till ägaren i Telegram) ----
 
