@@ -30,9 +30,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Igång = körs just nu, eller väntar på att starta sedan högst 20 minuter. En körning som
+          # fastnat i GitHubs kö längre än så räknas inte (då stod boten still ett dygn).
           active() {
             gh run list --repo "$GITHUB_REPOSITORY" --workflow vinted-bot.yml --limit 10 \
-              --json status --jq '[.[] | select(.status != "completed")] | length'
+              --json status,createdAt --jq '[.[] | select(.status == "in_progress" or
+                (.status != "completed" and (now - (.createdAt | fromdateiso8601)) < 1200))] | length'
           }
           state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/vinted-bot.yml" --jq .state) || {
             echo "Kunde inte läsa läget – försöker igen nästa halvtimme."; exit 0; }
