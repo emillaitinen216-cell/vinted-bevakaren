@@ -3406,7 +3406,10 @@ class DiscordSetupTests(unittest.TestCase):
         api, calls = self.fake_discord()
         created = discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0)
         self.assertEqual(created, ["guide", "välkommen", "regler", "vip-telegram", "giveaway", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
-                                   "mina-vinster", "köp-sälj-byt", "tips", "köp-vip", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack"])
+                                   "mina-vinster", "köp-sälj-byt", "tips", "köp-vip", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack",
+                                   "💎 VIP-medlemmar (räknare)"])
+        counter = next(p for m, path, p in calls if m == "POST" and p and p.get("type") == 2)
+        self.assertEqual(counter["permission_overwrites"][0]["deny"], str(discord_setup.CONNECT))  # ingen kan gå in
         made = {p["name"]: p for m, path, p in calls if m == "POST" and path.endswith("/channels")}
         self.assertEqual(made["regler"]["permission_overwrites"],
                          [{"id": "9", "type": 0, "deny": str(discord_setup.READ_ONLY)}])
@@ -3440,7 +3443,7 @@ class DiscordSetupTests(unittest.TestCase):
         import discord_setup
         api, calls = self.fake_discord()
         created = discord_setup.build("tok", None, "", api=api, pause=0, brands=["Moncler", "C.P. Company"])
-        self.assertEqual(created[-2:], ["moncler", "cp-company"])
+        self.assertEqual(created[-3:-1], ["moncler", "cp-company"])
         made = {c["name"]: c for c in api("tok", "GET", "/guilds/9/channels")}
         self.assertEqual(made["moncler"]["parent_id"], made["💎 VIP · MÄRKEN"]["id"])
         self.assertEqual(made["moncler"]["permission_overwrites"], made["vip-fynd"]["permission_overwrites"])  # bara VIP, bara läsa
@@ -3502,6 +3505,28 @@ class DiscordSetupTests(unittest.TestCase):
         listener.poll(store)
         grants = [path for m, path, p in calls if m == "PUT" and path.endswith("/roles/77")]
         self.assertEqual(grants, ["/guilds/9/members/7/roles/77"])                    # en gång, inte för boten
+
+    def test_vip_count_is_shown_in_discord(self):
+        store, _ = self.store()
+        api, calls = self.fake_discord([{"id": "70", "type": 2, "name": "💎 VIP-medlemmar: –"}])
+        tg_calls = []
+
+        def telegram(url, payload, timeout=20):
+            tg_calls.append(url.rsplit("/", 1)[1])
+            if url.endswith("/getChatMemberCount"):
+                return {"ok": True, "result": 25}
+            return {"ok": True, "result": [{"user": {"id": 1}}, {"user": {"id": 2, "is_bot": True}}]}
+        with mock.patch.object(vb, "http_post_json", side_effect=telegram):
+            tg = vb.TelegramNotifier(TOKEN, "-1001", store=store)
+        bot = vb.Bot(make_cfg(), [], FakeClient(), store, [tg])
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "tok"}), mock.patch.object(vb, "discord_api", api), \
+                mock.patch.object(vb, "http_post_json", side_effect=telegram), mock.patch.object(vb, "QUIET", True), \
+                self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.discord_vip_count(now=1_000_000), 23)            # 25 minus två admins
+            self.assertIsNone(bot.discord_vip_count(now=1_000_100))               # högst var 30:e minut
+            self.assertEqual(bot.discord_vip_count(now=1_002_000), 23)
+        renames = [p["name"] for m, path, p in calls if m == "PATCH" and path == "/channels/70"]
+        self.assertEqual(renames, ["💎 VIP-medlemmar: 23"])                     # bara när siffran ändrats
 
     def test_more_than_50_brands_are_split_into_categories(self):
         import discord_setup

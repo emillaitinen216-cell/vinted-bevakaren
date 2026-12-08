@@ -817,6 +817,7 @@ DISCORD_VIP_ROLE = "💎 VIP"
 DISCORD_INVITER_ROLE = "🎟️ Inbjudare"
 DISCORD_MEMBER_ROLE = "✅ Medlem"   # ges när man läst #guide och reagerat med ✅ – då syns resten av servern
 GATE_EMOJI = "✅"
+VIP_COUNT_PREFIX = "💎 VIP-medlemmar"  # röstkanalen överst i Discord som visar antalet (ingen kan gå in i den)
 GATE_MARK = "Har du läst guiden?"  # det fästa meddelandet i #guide som man reagerar på
 # Roller man väljer själv genom att reagera i #välj-roller: emoji -> roll.
 REACTION_ROLES = {
@@ -5218,6 +5219,50 @@ class Bot:
     GIVEAWAY_EMOJI = "🎉"
     GIVEAWAY_BONUS_MAX = 20  # extra lotter för inbjudningar, högst
 
+    VIP_COUNT_EVERY = 1800  # sekunder – Discord tillåter bara två namnbyten per kanal och tio minuter
+
+    def vip_member_count(self) -> int | None:
+        """Antal medlemmar i Telegram-gruppen, utan admins (ägaren och botar)."""
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        if not tg or not str(tg.chat_id).startswith("-"):
+            return None
+        total = (http_post_json(f"{tg.api}/getChatMemberCount", {"chat_id": tg.chat_id}) or {}).get("result")
+        admins = (http_post_json(f"{tg.api}/getChatAdministrators", {"chat_id": tg.chat_id}) or {}).get("result") or []
+        return max(0, int(total) - len(admins)) if isinstance(total, int) else None
+
+    def discord_vip_count(self, now: float | None = None) -> int | None:
+        """Visar hur många VIP-medlemmar gruppen har i namnet på kanalen "💎 VIP-medlemmar: …" i Discord."""
+        token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+        if not token or self.dry_run or not self.store:
+            return None
+        now = now or time.time()
+        if now - float(self.store.get_setting("discord:vipcount:at") or 0) < self.VIP_COUNT_EVERY:
+            return None
+        self.store.set_setting("discord:vipcount:at", str(int(now)))
+        count = self.vip_member_count()
+        if count is None:
+            return None
+        channel = self.store.get_setting("discord:channel:vipcount")
+        if not channel:
+            guild = discord_guild(token)
+            found = [c for c in (discord_api(token, "GET", f"/guilds/{guild}/channels") if guild else None) or []
+                     if str(c.get("name") or "").startswith(VIP_COUNT_PREFIX)]
+            if not found:
+                return None  # kör Bygg Discord-servern
+            channel = str(found[0]["id"])
+            self.store.set_setting("discord:channel:vipcount", channel)
+        name = f"{VIP_COUNT_PREFIX}: {count}"
+        if self.store.get_setting("discord:vipcount:name") != name:
+            try:
+                discord_api(token, "PATCH", f"/channels/{channel}", {"name": name})
+            except NotifyError as e:
+                if e.status == 404:
+                    self.store.set_setting("discord:channel:vipcount", "")  # kanalen borttagen
+                raise
+            self.store.set_setting("discord:vipcount:name", name)
+            log.info("Discord: VIP-medlemmar: %d", count)
+        return count
+
     def discord_giveaway(self, now: datetime | None = None) -> str | None:
         """Veckans giveaway i #giveaway: man reagerar med 🎉, varje inbjuden vän under veckan ger en extra lott.
         På söndag kl. 20 dras en vinnare, som får en engångskod för medlemskap, och en ny giveaway startar."""
@@ -5939,7 +5984,8 @@ class Bot:
                              (self.owner_alarms, "larmen till ägaren"),
                              (self.discord_daily, "Discord-tipset och -sammanfattningen"),
                              (self.check_trials, "provveckorna"),
-                             (self.discord_giveaway, "veckans giveaway")):
+                             (self.discord_giveaway, "veckans giveaway"),
+                             (self.discord_vip_count, "antalet VIP-medlemmar i Discord")):
             try:
                 report()
             except Exception:

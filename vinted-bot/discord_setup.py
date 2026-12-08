@@ -23,6 +23,7 @@ SEND = 1 << 11                     # skicka meddelanden
 HISTORY = 1 << 16                  # läsa äldre meddelanden
 THREADS = (1 << 35) | (1 << 38)    # skapa trådar och skriva i dem
 READ_ONLY = SEND | THREADS
+CONNECT = 1 << 20                  # gå in i en röstkanal
 VIP_ROLE = vb.DISCORD_VIP_ROLE
 KICK, MANAGE_MESSAGES, MODERATE = 1 << 1, 1 << 13, 1 << 40
 # Serverns roller, högst upp först: (namn, färg, egen grupp i medlemslistan, rättigheter)
@@ -387,6 +388,12 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
                 except vb.NotifyError:
                     pass
     remove_old_brand_channels(token, guild_id, existing, by_brand, api)
+    if not any(str(c.get("name") or "").startswith(vb.VIP_COUNT_PREFIX) for c in existing):
+        # Röstkanal överst i INFO som boten döper om till "💎 VIP-medlemmar: 23" – alla ser den, ingen kan gå in.
+        api(token, "POST", f"/guilds/{guild_id}/channels", {
+            "name": f"{vb.VIP_COUNT_PREFIX}: –", "type": 2, "parent_id": categories["📌 INFO"], "position": 0,
+            "permission_overwrites": [{"id": guild_id, "type": 0, "allow": str(VIEW), "deny": str(CONNECT)}]})
+        created.append(f"{vb.VIP_COUNT_PREFIX} (räknare)")
     if "guide" in channels:
         refresh_guide(token, channels, api)
         if lock:

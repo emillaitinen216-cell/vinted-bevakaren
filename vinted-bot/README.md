@@ -467,6 +467,9 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   koden (`DC-…`) i #verifiera. De får då rollen 💎 VIP (guld, visas för sig) och ser den
   dolda kanalen #vip-snack. Koden tas bort direkt. En gång per dag tas rollen bort från dem
   som inte längre är med i Telegram-gruppen.
+- **💎 Antal VIP-medlemmar:** överst i INFO finns röstkanalen *💎 VIP-medlemmar: 23* som alla ser (ingen
+  kan gå in i den). Boten räknar medlemmarna i Telegram-gruppen (utan admins och botar) och byter
+  siffran högst var 30:e minut.
 - **📖 Läs guiden först:** #guide (låst, högst upp) beskriver VintedSnipes, märkena, verktygen och
   priset. Nya medlemmar ser bara #guide tills de reagerat med ✅ under den – då ger boten rollen
   ✅ Medlem och resten av servern syns (inom en halv minut medan boten kör). Alla som redan var med
