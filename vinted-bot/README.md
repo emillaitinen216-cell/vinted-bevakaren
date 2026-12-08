@@ -467,6 +467,11 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   koden (`DC-…`) i #verifiera. De får då rollen 💎 VIP (guld, visas för sig) och ser den
   dolda kanalen #vip-snack. Koden tas bort direkt. En gång per dag tas rollen bort från dem
   som inte längre är med i Telegram-gruppen.
+- **💳 Köp VIP i Discord:** i #köp-vip skriver man *köp*. Boten tar bort meddelandet och öppnar
+  en privat tråd (bara köparen och du ser den) med priset från `/betalinfo`. Köparen skickar en
+  skärmdump på betalningen i tråden, och den kommer till din ansökningschatt i Telegram med
+  ✅ Godkänn och ❌ Neka. Godkänner du skapar boten en inbjudan till gruppen som fungerar en gång
+  (i 7 dagar) och skriver den i tråden. Rabattkoder (VIP50-…) fungerar också i tråden.
 - **💎 VIP-förmåner i Discord** (bara för rollen 💎 VIP):
   - **#vip-fynd:** alla fynd live, samma som i Telegram-gruppen.
   - **💎 VIP · MÄRKEN:** med `brand_topics: true` en kanal per märke (#moncler,

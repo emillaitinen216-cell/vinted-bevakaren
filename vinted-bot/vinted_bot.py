@@ -3064,6 +3064,9 @@ class LegitListener:
             if data.startswith("join:"):  # ✅ Släpp in / ❌ Neka under en ansökan
                 self.join_decision(query, data, store)
                 return
+            if data.startswith("dpay:"):  # ✅ Godkänn / ❌ Neka under en betalning från Discord
+                self.discord_pay_decision(query, data, store)
+                return
             if chat in allowed and chat.startswith("-"):
                 store.remember_member(chat, query.get("from"))
             if data.startswith("claim:") and chat in allowed:
@@ -3542,6 +3545,48 @@ class LegitListener:
             self.tg("editMessageReplyMarkup", {"chat_id": (msg.get("chat") or {}).get("id"),
                                                "message_id": msg.get("message_id"), "reply_markup": {
                                                    "inline_keyboard": [[{"text": label, "callback_data": "join:klar"}]]}})
+        except (NotifyError, OSError):
+            pass
+
+    def discord_pay_decision(self, query: dict, data: str, store: "Store") -> None:
+        """Ägaren godkände eller nekade en VIP-betalning från #köp-vip i Discord. Godkänd: en inbjudan till
+        gruppen som fungerar en gång. Discord-lyssnaren skriver svaret i köparens tråd."""
+        m = re.fullmatch(r"dpay:(ok|no):(\d+)", data)
+        if not m:
+            self.answer(query, "")
+            return
+        if str((query.get("from") or {}).get("id")) != self.owner(store):
+            self.answer(query, "Bara ägaren kan godkänna.")
+            return
+        key = f"dpay:user:{m.group(2)}"
+        state = json.loads(store.get_setting(key) or "{}")
+        name = str(state.get("name") or "Köparen")
+        if state.get("status") != "väntar":
+            self.answer(query, "Redan hanterad.")
+            return
+        if m.group(1) == "ok":
+            group = self.group_chat(store)
+            try:
+                link = (self.tg("createChatInviteLink", {"chat_id": group, "name": "Discord-VIP", "member_limit": 1,
+                                                         "expire_date": int(time.time()) + 7 * 86400}) or {}).get("invite_link")
+            except (NotifyError, OSError):
+                link = None
+            if not group or not link:
+                self.answer(query, "Kunde inte skapa en inbjudan – boten behöver rätten 'Bjuda in användare'.")
+                return
+            state.update(status="godkänd", link=link, notify=True)
+            label = f"✅ {name} godkänd – inbjudan skickas i Discord"
+        else:
+            state.update(status="nekad", notify=True)
+            label = f"❌ {name} nekad"
+        store.set_setting(key, json.dumps(state, ensure_ascii=False))
+        log.info("Discord-köp: %s", "godkänt" if m.group(1) == "ok" else "nekat")
+        self.answer(query, label)
+        msg = query.get("message") or {}
+        try:
+            self.tg("editMessageReplyMarkup", {"chat_id": (msg.get("chat") or {}).get("id"),
+                                               "message_id": msg.get("message_id"), "reply_markup": {
+                                                   "inline_keyboard": [[{"text": label, "callback_data": "dpay:klar"}]]}})
         except (NotifyError, OSError):
             pass
 
@@ -4036,6 +4081,8 @@ class DiscordListener:
         self.next_invites = 0.0
         self.join_link = ""  # ansökningslänken (/lank), läses från databasen
         self.vip_cache: dict = {}
+        self.telegram: "LegitListener | None" = None  # för att skicka köp till ägaren i Telegram
+        self.next_threads = 0.0
 
     def run(self, until: float | None = None) -> None:
         store = Store(self.db_path)  # egen anslutning, eftersom lyssnaren har en egen tråd
@@ -4080,7 +4127,7 @@ class DiscordListener:
 
     def poll(self, store: "Store") -> bool:
         """Svarar på nya meddelanden. False = boten har inga kanaler att lyssna på."""
-        active = [r for r in ("prischeck", "legit-check", "bjud-in", "verifiera", "vip-säljhjälp", "welcome")
+        active = [r for r in ("prischeck", "legit-check", "bjud-in", "verifiera", "vip-säljhjälp", "köp-vip", "welcome")
                   if self.channel(store, r)]
         if not active:
             log.info("Discord: hittar varken #prischeck eller #legit-check – kör Bygg Discord-servern.")
@@ -4108,6 +4155,9 @@ class DiscordListener:
                         self.welcome(message, channel, store)
                     continue
                 text = str(message.get("content") or "").strip()
+                if role == "köp-vip":  # vad som helst (även bara en bild) öppnar köptråden
+                    self.buy_vip(message, channel, store)
+                    continue
                 if not text:
                     if not (message.get("attachments") or message.get("embeds")) and not self.warned_empty:
                         self.warned_empty = True
@@ -4115,7 +4165,154 @@ class DiscordListener:
                                     "(Developer Portal › Bot › Privileged Gateway Intents).")
                     continue
                 self.answer(role, message, text, channel, store)
+        if time.monotonic() >= self.next_threads:
+            self.next_threads = time.monotonic() + self.THREAD_CHECK
+            self.check_purchases(store)
         return True
+
+    # ---- Köp VIP i Discord (#köp-vip → privat tråd → skärmdump till ägaren i Telegram) ----
+
+    THREAD_CHECK = 15        # sekunder mellan kollarna av köptrådarna
+    PURCHASE_DAYS = 7        # en tråd som inte fått någon skärmdump på så här länge slutar läsas
+
+    def telegram_helper(self) -> "LegitListener | None":
+        if self.telegram is None:
+            token = clean_token(os.environ.get("TELEGRAM_BOT_TOKEN"))
+            if token:
+                self.telegram = LegitListener(token, self.db_path, self.cfg, [], {},
+                                              fixed_chat=os.environ.get("TELEGRAM_CHAT_ID") or None)
+        return self.telegram
+
+    def buy_vip(self, message: dict, channel: str, store: "Store") -> None:
+        """Någon skrev i #köp-vip: öppna en privat tråd (bara personen och ägaren ser den) med pris och betalning."""
+        author = message.get("author") or {}
+        user, name = str(author.get("id")), str(author.get("global_name") or author.get("username") or "Någon")[:40]
+        try:  # kanalen ska vara tom – bara den fästa förklaringen
+            self.api(self.token, "DELETE", f"/channels/{channel}/messages/{message['id']}")
+        except NotifyError:
+            pass
+        key = f"dpay:user:{user}"
+        state = json.loads(store.get_setting(key) or "{}")
+        if state.get("thread") and state.get("status") in ("betalar", "väntar"):
+            try:
+                self.api(self.token, "POST", f"/channels/{state['thread']}/messages", {
+                    "content": f"<@{user}> din köptråd är här 👇", "allowed_mentions": {"users": [user]}})
+                return
+            except NotifyError:
+                pass  # tråden är borttagen – gör en ny
+        thread = self.api(self.token, "POST", f"/channels/{channel}/threads", {
+            "name": f"VIP – {name}"[:90], "type": 12, "invitable": False, "auto_archive_duration": 10080})
+        thread_id = str((thread or {}).get("id") or "")
+        if not thread_id:
+            return
+        self.api(self.token, "PUT", f"/channels/{thread_id}/thread-members/{user}")
+        pay = (store.get_setting("join:payinfo") or "").strip()
+        lines = [f"💎 **Köp VIP** – <@{user}>, den här tråden ser bara du och ägaren.", "",
+                 f"**1. Betala:** {pay}" if pay else "**1. Betala** enligt instruktionerna från ägaren.",
+                 "**2. Skicka en skärmdump** på betalningen här i tråden.",
+                 "**3.** När betalningen är godkänd får du en inbjudan till Telegram-gruppen här – där kommer fynden.",
+                 "", "🎟️ Har du en rabattkod (VIP50-…)? Skriv den här först, så betalar du halva priset."]
+        sent = self.api(self.token, "POST", f"/channels/{thread_id}/messages", {
+            "content": "\n".join(lines)[:2000], "allowed_mentions": {"users": [user]}})
+        store.set_setting(key, json.dumps({"thread": thread_id, "name": name, "status": "betalar",
+                                           "last": str((sent or {}).get("id") or "0"), "since": int(time.time())},
+                                          ensure_ascii=False))
+        log.info("Discord-köp: öppnade en köptråd")
+
+    def check_purchases(self, store: "Store") -> None:
+        """Läser köptrådarna (skärmdumpar, rabattkoder) och skriver ägarens beslut i dem."""
+        for key, raw in store.settings_starting_with("dpay:user:"):
+            try:
+                state = json.loads(raw or "{}")
+            except ValueError:
+                continue
+            user, thread = key.rsplit(":", 1)[1], state.get("thread")
+            if not thread:
+                continue
+            try:
+                if state.get("notify"):
+                    self.purchase_result(user, state, store)
+                elif state.get("status") in ("betalar", "väntar"):
+                    if time.time() - int(state.get("since") or 0) > self.PURCHASE_DAYS * 86400:
+                        state["status"] = "gammal"
+                    else:
+                        self.read_purchase_thread(user, state, store)
+                else:
+                    continue
+            except NotifyError as e:
+                if e.status in (403, 404):
+                    state["status"] = "borta"  # tråden är borttagen
+                else:
+                    raise
+            store.set_setting(key, json.dumps(state, ensure_ascii=False))
+
+    def purchase_result(self, user: str, state: dict, store: "Store") -> None:
+        if state.get("status") == "godkänd":
+            verify = self.channels.get("verifiera") or self.channel(store, "verifiera")
+            text = "\n".join([
+                f"✅ <@{user}> betalningen är godkänd – välkommen som 💎 VIP!",
+                f"👉 Gå med i Telegram-gruppen här (länken fungerar en gång): {state.get('link')}",
+                "Fynden kommer där dygnet runt. Vill du ha 💎 VIP-rollen här också: skriv **/discord** privat till "
+                "Telegram-boten och klistra in koden i " + (f"<#{verify}>." if verify else "#verifiera.")])
+        else:
+            text = (f"<@{user}> betalningen kunde inte godkännas. Svara här om något blev fel, så tittar ägaren på det.")
+        self.api(self.token, "POST", f"/channels/{state['thread']}/messages",
+                 {"content": text, "allowed_mentions": {"users": [user]}})
+        state["notify"] = False
+        log.info("Discord-köp: skrev beslutet i köptråden")
+
+    def read_purchase_thread(self, user: str, state: dict, store: "Store") -> None:
+        messages = self.api(self.token, "GET", f"/channels/{state['thread']}/messages?after={state.get('last') or 0}&limit=20") or []
+        for message in sorted(messages, key=lambda m: int(m["id"])):
+            state["last"] = str(message["id"])
+            author = message.get("author") or {}
+            if author.get("bot") or str(author.get("id")) != user:
+                continue  # ägarens egna svar i tråden lämnas ifred
+            text = str(message.get("content") or "")
+            images = [a for a in message.get("attachments") or []
+                      if str(a.get("content_type") or "").startswith(("image/", "application/pdf"))]
+            code = re.search(r"\bVIP50-[A-Z0-9]{6}\b", text, re.I)
+            if images:
+                if self.forward_payment(user, state, images[0], text, store):
+                    state["status"] = "väntar"
+                    reply = "✅ Tack! Skärmdumpen är skickad till ägaren. Du får svar här när den är kollad."
+                else:
+                    reply = "Något gick fel när skärmdumpen skulle skickas – försök igen om en stund."
+            elif code and store.redeem_referral_code(code.group(0), -int(user)):
+                state["discount"] = code.group(0).upper()
+                reply = "🎟️ Rabattkoden gäller – du betalar **halva priset**. Betala och skicka skärmdumpen här."
+            elif code:
+                reply = "Den rabattkoden finns inte eller är redan använd av någon annan."
+            elif state.get("status") == "väntar":
+                continue  # skärmdumpen är redan skickad – vanligt snack
+            else:
+                reply = "📸 Skicka en **skärmdump** (bild) på betalningen här i tråden."
+            self.api(self.token, "POST", f"/channels/{state['thread']}/messages", {
+                "content": reply, "message_reference": {"message_id": str(message["id"]), "fail_if_not_exists": False},
+                "allowed_mentions": {"parse": []}})
+
+    def forward_payment(self, user: str, state: dict, image: dict, text: str, store: "Store") -> bool:
+        """Skärmdumpen till ägarens ansökningschatt i Telegram, med ✅ Godkänn och ❌ Neka."""
+        tg = self.telegram_helper()
+        if not tg or not tg.owner(store):
+            log.warning("Discord-köp: hittar inte ägaren i Telegram – kan inte skicka skärmdumpen")
+            return False
+        name = str(state.get("name") or "Någon")
+        caption = "\n".join([f"<b>💸 VIP-köp från Discord:</b> {escape(name, quote=False)}"]
+                            + ([f"🎟️ Rabattkod {state['discount']}: <b>halva priset</b> (bjöd in 5 till Discord)"]
+                               if state.get("discount") else [])
+                            + ([f"💬 {escape(text[:200], quote=False)}"] if text.strip() else [])
+                            + ["Godkänn? Köparen får då en inbjudan till gruppen i Discord."])
+        buttons = {"inline_keyboard": [[{"text": "✅ Godkänn", "callback_data": f"dpay:ok:{user}"},
+                                        {"text": "❌ Neka", "callback_data": f"dpay:no:{user}"}]]}
+        url = str(image.get("url") or "")
+        if tg.to_applications(store, "sendPhoto", {"photo": url, "caption": caption, "parse_mode": "HTML",
+                                                   "reply_markup": buttons}):
+            log.info("Discord-köp: skickade en skärmdump till ägaren")
+            return True
+        return tg.to_applications(store, "sendMessage", {  # t.ex. en pdf: länken i stället
+            "text": caption + f"\n📎 <a href=\"{escape(url)}\">Skärmdumpen</a>", "parse_mode": "HTML",
+            "reply_markup": buttons})
 
     def welcome(self, message: dict, channel: str, store: "Store | None" = None) -> None:
         user = str((message.get("author") or {}).get("id"))
@@ -4319,6 +4516,9 @@ class DiscordListener:
             return
         if role == "vip-säljhjälp":
             self.sell_help(message, text, channel, store)
+            return
+        if role == "köp-vip":
+            self.buy_vip(message, channel, store)
             return
         if role == "bjud-in":
             now = time.monotonic()

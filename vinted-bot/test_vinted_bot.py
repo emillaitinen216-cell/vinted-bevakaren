@@ -3382,7 +3382,7 @@ class DiscordSetupTests(unittest.TestCase):
         api, calls = self.fake_discord()
         created = discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0)
         self.assertEqual(created, ["välkommen", "regler", "vip-telegram", "giveaway", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
-                                   "mina-vinster", "köp-sälj-byt", "tips", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack"])
+                                   "mina-vinster", "köp-sälj-byt", "tips", "köp-vip", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack"])
         made = {p["name"]: p for m, path, p in calls if m == "POST" and path.endswith("/channels")}
         self.assertEqual(made["regler"]["permission_overwrites"],
                          [{"id": "9", "type": 0, "deny": str(discord_setup.READ_ONLY)}])
@@ -3737,6 +3737,62 @@ class DiscordSetupTests(unittest.TestCase):
                                cost=900, profit=1100, roi=1.2))
         posted = [path for m, path, p in calls if m == "POST"]
         self.assertEqual(posted, ["/channels/60/messages", "/channels/62/messages"] * 2)
+
+    def test_vip_can_be_bought_in_discord(self):
+        store, listener, inbox, calls = self.discord_listener([{"id": "57", "type": 0, "name": "köp-vip"}])
+        store.set_setting("join:payinfo", "Swisha 99 kr till 070-000 00 00")
+        listener.poll(store)                                                  # första gången: bara nya meddelanden
+        inbox["57"] = [[{"id": "101", "content": "köp", "author": {"id": "7", "username": "kalle"}}]]
+        listener.poll(store)
+        made = [(m, path, p) for m, path, p in calls if m in ("POST", "PUT", "DELETE")]
+        self.assertIn(("DELETE", "/channels/57/messages/101", None), made)  # kanalen hålls tom
+        thread = next(p for m, path, p in made if path == "/channels/57/threads")
+        self.assertEqual((thread["type"], thread["invitable"]), (12, False))  # privat tråd
+        posts = [(path, p) for m, path, p in made if m == "POST" and path.endswith("/messages")]
+        tid = posts[0][0].split("/")[2]
+        self.assertIn(("PUT", f"/channels/{tid}/thread-members/7", None), made)
+        self.assertIn("Swisha 99 kr", posts[0][1]["content"])
+        # Skärmdumpen i tråden → ägaren i Telegram med knappar
+        sent = []
+
+        class FakeTelegram:
+            def owner(self, store):
+                return "1"
+
+            def to_applications(self, store, method, payload):
+                sent.append((method, payload))
+                return True
+        listener.telegram = FakeTelegram()
+        inbox[tid] = [[{"id": "200", "content": "betalt", "author": {"id": "7"},
+                        "attachments": [{"url": "https://cdn.example/kvitto.png", "content_type": "image/png"}]}]]
+        listener.next_threads = 0
+        listener.poll(store)
+        (method, payload), = sent
+        self.assertEqual((method, payload["photo"]), ("sendPhoto", "https://cdn.example/kvitto.png"))
+        self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "dpay:ok:7")
+        self.assertEqual(json.loads(store.get_setting("dpay:user:7"))["status"], "väntar")
+        # Ägaren godkänner i Telegram → inbjudan som fungerar en gång → svaret i tråden
+        tg_calls = []
+
+        def tg_post(url, payload, timeout=20):
+            tg_calls.append((url.rsplit("/", 1)[1], payload))
+            if url.endswith("/createChatInviteLink"):
+                return {"ok": True, "result": {"invite_link": "https://t.me/+engang"}}
+            return {"ok": True, "result": True}
+        with mock.patch.object(vb, "http_post_json", side_effect=tg_post):
+            owner = vb.LegitListener(TOKEN, Path(store.db.execute("PRAGMA database_list").fetchone()[2]), make_cfg(),
+                                     [], LEGIT_TIPS, fixed_chat="-1001", api=LegitTelegram(), client=FakeListingClient())
+            store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
+            owner.discord_pay_decision({"id": "q", "from": {"id": 2}, "message": {}}, "dpay:ok:7", store)
+            self.assertEqual(json.loads(store.get_setting("dpay:user:7"))["status"], "väntar")   # bara ägaren
+            owner.discord_pay_decision({"id": "q", "from": {"id": 1}, "message": {}}, "dpay:ok:7", store)
+        invite = dict(tg_calls)["createChatInviteLink"]
+        self.assertEqual((invite["chat_id"], invite["member_limit"]), ("-1001", 1))
+        listener.next_threads = 0
+        listener.poll(store)
+        answer = [p["content"] for m, path, p in calls if m == "POST" and path == f"/channels/{tid}/messages"][-1]
+        self.assertIn("https://t.me/+engang", answer)
+        self.assertEqual(json.loads(store.get_setting("dpay:user:7"))["status"], "godkänd")
 
     def test_warns_once_when_message_content_is_missing(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "55", "type": 0, "name": "prischeck"}])

@@ -73,6 +73,7 @@ def vip_text(link: str) -> str:
         "Se <#sålda-fynd> för vad medlemmarna hann köpa.",
         "",
         apply,
+        "💳 Eller köp direkt här i Discord: skriv **köp** i <#köp-vip>.",
         "När du ansökt skriver boten till dig med pris och hur du betalar. Medlemskapet kostar – priset får du "
         "innan du betalar något.",
     ])
@@ -174,6 +175,18 @@ def layout(link: str) -> list[tuple[str, list[tuple[str, str, bool, str]]]]:
             ])),
         ]),
         ("💎 VIP", [
+            ("köp-vip", "Köp VIP här – skriv köp så öppnas en privat tråd", False, "\n".join([
+                "💳 **Köp VIP här i Discord**",
+                "",
+                "Skriv **köp** i den här kanalen, så öppnar boten en **privat tråd** som bara du och ägaren ser. "
+                "Där står priset och hur du betalar.",
+                "",
+                "1. Betala och skicka en **skärmdump** på betalningen i tråden.",
+                "2. När betalningen är godkänd får du en **inbjudan till Telegram-gruppen** i tråden – där kommer fynden.",
+                "3. Skriv **/discord** privat till Telegram-boten och klistra in koden i <#verifiera> för rollen 💎 VIP här.",
+                "",
+                "🎟️ Har du en rabattkod (VIP50-…)? Skriv den i tråden innan du betalar.",
+            ])),
             ("verifiera", "VIP i Telegram? Koppla ditt Discord-konto här", False, "\n".join([
                 "💎 **Är du VIP i Telegram-gruppen?**",
                 "",
