@@ -3602,6 +3602,24 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertEqual(moderator["permissions"], str(discord_setup.KICK | discord_setup.MANAGE_MESSAGES |
                                                        discord_setup.MODERATE))
 
+    def test_bot_on_top_is_recognised_when_positions_repeat(self):
+        import discord_setup
+        roles = [{"id": "9", "name": "@everyone", "position": 0}, {"id": "700", "name": "Vinted-Bevakaren", "position": 2}]
+        roles += [{"id": str(800 + n), "name": name, "position": 1, "color": color, "hoist": hoist}
+                  for n, (name, color, hoist, _) in enumerate(discord_setup.ROLES)]   # alla nya på plats 1
+        calls = []
+
+        def api(token, method, path, payload=None, timeout=20):
+            calls.append((method, path, payload))
+            return {"GET /guilds/9/roles": roles, "GET /users/@me": {"id": "42"},
+                    "GET /guilds/9/members/42": {"roles": ["700"]}}.get(f"{method} {path}")
+        with mock.patch("builtins.print") as said:
+            discord_setup.ensure_roles("tok", "9", api)
+        self.assertNotIn("för långt ner", " ".join(str(c) for c in said.call_args_list))
+        order = next(p for m, path, p in calls if m == "PATCH" and path == "/guilds/9/roles")
+        self.assertEqual(order[-1], {"id": "700", "position": len(discord_setup.ROLES) + 1})   # boten överst
+        self.assertEqual(len({o["position"] for o in order}), len(order))                     # unika platser
+
     def test_reaction_roles_and_vip_nickname(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "90", "type": 0, "name": "välj-roller"}])
         reactions = {"🌱": [{"id": "7"}, {"id": "42", "bot": True}], "👖": [{"id": "7"}, {"id": "8"}]}

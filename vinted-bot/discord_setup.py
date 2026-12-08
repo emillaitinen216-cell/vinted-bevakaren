@@ -508,16 +508,26 @@ def ensure_roles(token: str, guild_id: str, api) -> dict[str, str]:
     member = api(token, "GET", f"/guilds/{guild_id}/members/{me.get('id')}") or {}
     all_roles = api(token, "GET", f"/guilds/{guild_id}/roles") or all_roles  # nya roller flyttar de andra uppåt
     positions = {str(r["id"]): int(r.get("position") or 0) for r in all_roles}
-    top = max((positions.get(str(r), 0) for r in member.get("roles") or []), default=0)
-    if top > len(ROLES):
-        wanted = [{"id": roles[name], "position": top - 1 - n} for n, (name, *_) in enumerate(ROLES)]
-        if any(positions.get(w["id"]) != w["position"] for w in wanted):
-            try:
-                api(token, "PATCH", f"/guilds/{guild_id}/roles", wanted)
+    mine = {str(r) for r in member.get("roles") or []}
+    top_role = max(mine, key=lambda r: positions.get(r, 0), default=None)
+    top = positions.get(top_role, 0) if top_role else 0
+    # Nya roller får ofta samma platsnummer i Discord, så "högst upp" = ingen annan roll ligger högre.
+    if top_role and all(p <= top for r, p in positions.items() if r not in mine):
+        ours = [roles[name] for name, *_ in ROLES]
+        others = sorted((r for r in positions if r not in mine and r not in ours and r != str(guild_id)),
+                        key=lambda r: -positions[r])
+        order = ours + others
+        wanted = [{"id": r, "position": len(order) - n} for n, r in enumerate(order)]
+        if top <= len(order) or any(positions.get(w["id"]) != w["position"] for w in wanted[:len(ours)]):
+            try:  # boten överst, sedan rollerna i ordning (platsnumren görs unika)
+                api(token, "PATCH", f"/guilds/{guild_id}/roles", wanted + [{"id": top_role, "position": len(order) + 1}])
                 print("Ordnade rollerna under botens roll.")
-            except vb.NotifyError as e:
-                print(f"Kunde inte ordna rollerna (Discord svarade {e.status}) – dra botens roll högst upp under "
-                      "Serverinställningar › Roller och kör igen.")
+            except vb.NotifyError:
+                try:
+                    api(token, "PATCH", f"/guilds/{guild_id}/roles", wanted)
+                    print("Ordnade rollerna under botens roll.")
+                except vb.NotifyError as e:
+                    print(f"Kunde inte ordna rollerna (Discord svarade {e.status}).")
     else:
         print("Botens roll ligger för långt ner – dra Vinted-Bevakaren högst upp under Serverinställningar › Roller "
               "och kör Bygg Discord-servern igen.")
