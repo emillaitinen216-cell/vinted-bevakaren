@@ -46,7 +46,25 @@ def main(path: str) -> dict:
                        "JOIN deals d ON d.item_id = s.item_id GROUP BY d.brand").fetchall()
     tune = dict(db.execute("SELECT key, value FROM settings WHERE key LIKE 'tune:%'").fetchall())
     oldest = min((d[4] for d in deals), default=now)
+    def rows(sql, args=()):
+        try:
+            return db.execute(sql, args).fetchall()
+        except sqlite3.OperationalError:
+            return []
+    applications = {
+        "per_status": dict(rows("SELECT status, COUNT(*) FROM join_requests GROUP BY status")),
+        "per_dag_14": dict(rows("SELECT date(ts, 'unixepoch'), COUNT(*) FROM join_requests WHERE ts >= ? "
+                                "GROUP BY 1 ORDER BY 1", (now - 14 * DAY,))),
+        "senaste": (rows("SELECT MAX(ts) FROM join_requests") or [(None,)])[0][0],
+        "länkar": [v for _, v in rows("SELECT key, value FROM settings WHERE key LIKE 'join:link:%'")],
+        "betalinfo_satt": bool((rows("SELECT value FROM settings WHERE key = 'join:payinfo'") or [("",)])[0][0]),
+        "ansökningschatt_satt": bool(rows("SELECT 1 FROM settings WHERE key = 'join:admin_chat' AND value != ''")),
+        "ägare_känd": bool(rows("SELECT 1 FROM settings WHERE key LIKE '%owner%' AND value != ''")),
+        "medlemskap": dict(rows("SELECT plan, COUNT(*) FROM memberships GROUP BY plan")),
+        "discord_kopplade": (rows("SELECT COUNT(*) FROM discord_links WHERE discord_user IS NOT NULL") or [(0,)])[0][0],
+    }
     return {
+        "ansökningar": applications,
         "dagar_med_data": round((now - oldest) / DAY, 1),
         "totalt": summarize([(d[3], d[5], d[6]) for d in settled]),
         "sökningar": {k: summarize(v) for k, v in sorted(by_search.items())},
