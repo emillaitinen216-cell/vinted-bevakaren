@@ -91,6 +91,7 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_TEASER_WEBHOOK: ${{ secrets.DISCORD_TEASER_WEBHOOK }} # smakprov: sålda fynd i en gratis Discord
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }} # eller via boten från Bygg Discord-servern
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }} # kortbetalning (valfritt) – se README, Stripe
 
       - uses: actions/cache/save@v4
         if: always() && (steps.bot.outcome == 'success' || steps.bot.outcome == 'failure')

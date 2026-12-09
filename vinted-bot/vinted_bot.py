@@ -112,6 +112,9 @@ DEFAULTS: dict = {
     "trial_price": 49,                  # vad provveckan kostar (visas för den som ansöker)
     "giveaway": True,                   # veckans giveaway i Discord (#giveaway)
     "giveaway_days": 30,                # vinsten: så många dagars medlemskap (false = för alltid)
+    "stripe_price": 150,                # kortbetalning via Stripe (kräver STRIPE_SECRET_KEY): kronor per period
+    "stripe_interval": "month",         # month = per månad, year = per år
+    "stripe_success_url": "https://telegram.org/",  # dit köparen kommer efter betalningen
     "join_requests": True,              # ansökningslänk: den som ansöker skickar skärmdump på betalningen, ägaren släpper in
     "brand_topics": False,              # en flik per märke också: varje fynd kommer även där (utan ljud), och i Discord
     "brand_groups": {},                 # sällsynta märken som delar flik: märke -> flikens namn
@@ -771,6 +774,138 @@ def http_post_json(url: str, payload: dict, timeout: float = 20):
 
 
 DISCORD_API = "https://discord.com/api/v10"
+
+
+
+# --------------------------------------------------------------------------
+# Stripe: kortbetalning som prenumeration. Ingen server behövs – boten frågar Stripe själv
+# om betalningarna (var 20:e sekund medan den lyssnar) och om prenumerationerna (var 6:e timme).
+# --------------------------------------------------------------------------
+
+STRIPE_API = "https://api.stripe.com"
+STRIPE_COUPON = "vintedsnipes-vip50"   # halva priset första perioden (VIP50-koderna)
+STRIPE_ENDED = ("canceled", "unpaid", "incomplete_expired")
+
+
+def stripe_key() -> str:
+    return os.environ.get("STRIPE_SECRET_KEY", "").strip()
+
+
+def _form(params: dict, prefix: str = "") -> list[tuple[str, str]]:
+    """Stripes formulärformat: {"a": {"b": 1}, "c": [{"d": 2}]} -> a[b]=1&c[0][d]=2."""
+    out = []
+    for key, value in params.items():
+        name = f"{prefix}[{key}]" if prefix else str(key)
+        if isinstance(value, dict):
+            out += _form(value, name)
+        elif isinstance(value, list):
+            for n, v in enumerate(value):
+                out += _form(v, f"{name}[{n}]") if isinstance(v, dict) else [(f"{name}[{n}]", str(v))]
+        elif value is not None:
+            out.append((name, "true" if value is True else "false" if value is False else str(value)))
+    return out
+
+
+def stripe_api(key: str, method: str, path: str, params: dict | None = None, timeout: float = 20):
+    """Anropar Stripe. Kastar NotifyError med Stripes förklaring (aldrig nyckeln)."""
+    data = urllib.parse.urlencode(_form(params or {})).encode() if params and method != "GET" else None
+    url = STRIPE_API + path + (("&" if "?" in path else "?") + urllib.parse.urlencode(_form(params))
+                               if params and method == "GET" else "")
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": f"Bearer {key}", "Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")
+        try:
+            detail = json.dumps({"description": json.loads(detail)["error"]["message"]})
+        except (ValueError, KeyError, TypeError):
+            pass
+        raise NotifyError(e.code, detail[:300]) from None
+
+
+class Stripe:
+    """Betallänkar (Stripe Checkout, prenumeration) och koll av betalningar och prenumerationer."""
+
+    def __init__(self, key: str, cfg: dict, api=None):
+        self.key, self.cfg = key, cfg
+        self.api = api or stripe_api
+
+    @property
+    def amount(self) -> int:
+        return int(self.cfg.get("stripe_price") or 150)
+
+    @property
+    def interval(self) -> str:
+        return "year" if str(self.cfg.get("stripe_interval")) == "year" else "month"
+
+    def price_text(self) -> str:
+        return f"{money(self.amount)} kr/{'år' if self.interval == 'year' else 'månad'}"
+
+    def price_id(self, store: "Store") -> str:
+        lookup = f"vintedsnipes_vip_{self.amount}_{self.interval}"
+        key = f"stripe:price:{lookup}"
+        if found := store.get_setting(key):
+            return found
+        prices = (self.api(self.key, "GET", "/v1/prices", {"lookup_keys": [lookup], "active": True}) or {}).get("data") or []
+        price = prices[0] if prices else self.api(self.key, "POST", "/v1/prices", {
+            "currency": "sek", "unit_amount": self.amount * 100, "recurring": {"interval": self.interval},
+            "lookup_key": lookup, "product_data": {"name": "VintedSnipes VIP"}})
+        store.set_setting(key, str(price["id"]))
+        return str(price["id"])
+
+    def coupon(self) -> str:
+        try:
+            self.api(self.key, "GET", f"/v1/coupons/{STRIPE_COUPON}")
+        except NotifyError as e:
+            if e.status != 404:
+                raise
+            self.api(self.key, "POST", "/v1/coupons", {"id": STRIPE_COUPON, "percent_off": 50, "duration": "once",
+                                                      "name": "Halva priset (bjöd in 5)"})
+        return STRIPE_COUPON
+
+    def checkout_link(self, store: "Store", who: str, discount: bool = False) -> str | None:
+        """Personlig betallänk (gäller ett dygn). who: "tg:<Telegram-id>" eller "dc:<Discord-id>"."""
+        key = f"stripe:open:{who}"
+        saved = json.loads(store.get_setting(key) or "{}")
+        if saved.get("url") and time.time() - saved.get("ts", 0) < 20 * 3600 and saved.get("discount") == discount:
+            return saved["url"]
+        params = {"mode": "subscription", "locale": "sv", "client_reference_id": who,
+                  "line_items": [{"price": self.price_id(store), "quantity": 1}],
+                  "success_url": str(self.cfg.get("stripe_success_url") or "https://telegram.org/"),
+                  "metadata": {"who": who}, "subscription_data": {"metadata": {"who": who}}}
+        if discount:
+            params["discounts"] = [{"coupon": self.coupon()}]
+        session = self.api(self.key, "POST", "/v1/checkout/sessions", params) or {}
+        if not session.get("url"):
+            return None
+        store.set_setting(key, json.dumps({"id": session["id"], "url": session["url"], "ts": int(time.time()),
+                                           "discount": discount}))
+        store.set_setting(f"stripe:pending:{session['id']}", json.dumps({"who": who, "ts": int(time.time())}))
+        return str(session["url"])
+
+    def paid_sessions(self, store: "Store") -> list[tuple[str, dict]]:
+        """Betalningar som gått igenom sedan förra kollen: [(who, session)]. Gamla länkar glöms."""
+        done = []
+        for key, raw in store.settings_starting_with("stripe:pending:"):
+            if not raw:
+                continue
+            info = json.loads(raw)
+            session_id = key.split(":", 2)[2]
+            session = self.api(self.key, "GET", f"/v1/checkout/sessions/{session_id}") or {}
+            if session.get("status") == "complete" and session.get("payment_status") in ("paid", "no_payment_required"):
+                done.append((info["who"], session))
+                store.set_setting(key, "")
+                store.set_setting(f"stripe:open:{info['who']}", "")
+            elif session.get("status") == "expired" or time.time() - info.get("ts", 0) > 26 * 3600:
+                store.set_setting(key, "")
+        return done
+
+    def portal_link(self, customer: str) -> str | None:
+        session = self.api(self.key, "POST", "/v1/billing_portal/sessions", {
+            "customer": customer, "return_url": str(self.cfg.get("stripe_success_url") or "https://telegram.org/")}) or {}
+        return session.get("url")
 
 
 def discord_api(token: str, method: str, path: str, payload: dict | None = None, timeout: float = 20):
@@ -2942,6 +3077,137 @@ class LegitListener:
         self.admins: dict = {}                   # person -> (är admin i gruppen, när det kollades)
         self.clean_warned = False
         self.locked_hint: dict = {}              # person -> när hen senast fick "Bara för medlemmar"
+        self.stripe_client: "Stripe | None" = None
+        self.next_stripe = 0.0
+
+    def stripe(self) -> "Stripe | None":
+        """Stripe för kortbetalning, om STRIPE_SECRET_KEY finns."""
+        if self.stripe_client is None and stripe_key():
+            self.stripe_client = Stripe(stripe_key(), self.cfg)
+        return self.stripe_client
+
+    def card_line(self, store: "Store", user_id, discount: bool = False) -> list[str]:
+        """Raden med personens egen kortbetalningslänk (tom lista utan Stripe eller om Stripe krånglar)."""
+        stripe = self.stripe()
+        if not stripe or not isinstance(user_id, int):
+            return []
+        try:
+            url = stripe.checkout_link(store, f"tg:{user_id}", discount)
+        except (NotifyError, OSError) as e:
+            log.warning("Stripe: kunde inte skapa en betallänk (%s)", getattr(e, "status", type(e).__name__))
+            return []
+        if not url:
+            return []
+        return [f'💳 <b>Eller betala med kort / Apple Pay</b> – {stripe.price_text()}' + (" (första månaden halva priset)"
+                if discount else "") + f', avsluta när du vill: <a href="{escape(url)}">Betala här</a>. '
+                "Då släpps du in direkt, utan skärmdump."]
+
+    def stripe_check(self, store: "Store") -> int:
+        """Betalningar med kort som gått igenom: släpp in direkt (Telegram) eller ge en inbjudan (Discord)."""
+        stripe = self.stripe()
+        if not stripe:
+            return 0
+        try:
+            paid = stripe.paid_sessions(store)
+        except (NotifyError, OSError) as e:
+            log.warning("Stripe: kunde inte kolla betalningarna (%s)", getattr(e, "status", type(e).__name__))
+            return 0
+        for who, session in paid:
+            try:
+                self.stripe_paid(who, session, store)
+            except Exception:
+                log.exception("Stripe: kunde inte hantera en betalning")
+        return len(paid)
+
+    def stripe_member(self, user_id: int, group: str, sub: dict, store: "Store", name: str = "") -> None:
+        store.set_membership(user_id, group, "stripe")
+        store.set_setting(f"stripe:sub:{user_id}", json.dumps(sub))
+        if (store.join_request(user_id) or ("", "", ""))[2] == "väntar":
+            store.set_join_status(user_id, group, "insläppt")
+        self.send_html(user_id, "<b>✅ Välkommen som VIP!</b>\nBetalningen gick igenom och du är med i gruppen – fynden "
+                                "kommer i flikarna. Läs gärna fliken Start här först.\nÄndra eller avsluta prenumerationen: "
+                                "/prenumeration")
+        self.to_applications(store, "sendMessage", {"parse_mode": "HTML", "text":
+            f"<b>💳 Ny prenumeration</b>\n{self.mention(user_id, name or 'Någon')} betalade med kort och släpptes in "
+            "automatiskt."})
+        log.info("Stripe: en ny medlem betalade med kort och släpptes in")
+
+    def stripe_paid(self, who: str, session: dict, store: "Store") -> None:
+        sub = {"sub": session.get("subscription"), "customer": session.get("customer")}
+        group = self.group_chat(store)
+        kind, _, ident = who.partition(":")
+        if kind == "tg" and ident.isdigit() and group:
+            user_id = int(ident)
+            try:
+                self.tg("approveChatJoinRequest", {"chat_id": group, "user_id": user_id})
+            except NotifyError as e:
+                if "USER_ALREADY_PARTICIPANT" not in (e.description or ""):
+                    # ingen väntande ansökan: en inbjudan som bara den här personen kan använda
+                    link = (self.tg("createChatInviteLink", {"chat_id": group, "name": f"stripe:{user_id}",
+                                                             "creates_join_request": True}) or {}).get("invite_link")
+                    store.set_setting(f"stripe:link:stripe:{user_id}", json.dumps({**sub, "telegram": user_id}))
+                    self.send_html(user_id, f"<b>✅ Betalningen gick igenom!</b>\nGå med här: {escape(str(link))}")
+                    return
+            name = (store.join_request(user_id) or ("", "", ""))[1]
+            self.stripe_member(user_id, group, sub, store, name)
+        elif kind == "dc" and group:
+            name = f"stripe:{str(session.get('id', ''))[-12:]}"
+            link = (self.tg("createChatInviteLink", {"chat_id": group, "name": name,
+                                                     "creates_join_request": True}) or {}).get("invite_link")
+            store.set_setting(f"stripe:link:{name}", json.dumps({**sub, "discord": ident}))
+            key = f"dpay:user:{ident}"
+            state = json.loads(store.get_setting(key) or "{}")
+            state.update(status="godkänd", link=link, notify=True)
+            store.set_setting(key, json.dumps(state, ensure_ascii=False))
+            self.to_applications(store, "sendMessage", {"parse_mode": "HTML", "text":
+                f"<b>💳 Ny prenumeration från Discord</b>\n{escape(str(state.get('name') or 'Någon'), quote=False)} "
+                "betalade med kort och får en inbjudan till gruppen automatiskt."})
+            log.info("Stripe: en köpare från Discord betalade med kort")
+
+    def stripe_join(self, req: dict, store: "Store") -> bool:
+        """Ansökan via en inbjudan från en kortbetalning: släpp in direkt. True = hanterat här."""
+        name = str((req.get("invite_link") or {}).get("name") or "")
+        user_id = (req.get("from") or {}).get("id")
+        raw = store.get_setting(f"stripe:link:{name}") if name.startswith("stripe:") else None
+        if not raw or not isinstance(user_id, int):
+            return False
+        group = str((req.get("chat") or {}).get("id", ""))
+        info = json.loads(raw)
+        try:
+            self.tg("approveChatJoinRequest", {"chat_id": group, "user_id": user_id})
+        except NotifyError as e:
+            if "USER_ALREADY_PARTICIPANT" not in (e.description or ""):
+                log.warning("Stripe: kunde inte släppa in en betalande medlem (%s)", e.status)
+                return False
+        store.set_setting(f"stripe:link:{name}", "")
+        try:
+            self.tg("revokeChatInviteLink", {"chat_id": group, "invite_link": (req.get("invite_link") or {}).get("invite_link")})
+        except (NotifyError, OSError):
+            pass  # länken gäller en person – stängs om det går
+        user = req.get("from") or {}
+        store.add_join_request(user_id, group, str(user.get("first_name") or user.get("username") or "Någon")[:30])
+        self.stripe_member(user_id, group, {"sub": info.get("sub"), "customer": info.get("customer")}, store,
+                           str(user.get("first_name") or ""))
+        return True
+
+    def subscription_command(self, chat: str, user_id, store: "Store") -> None:
+        """/prenumeration: länk till Stripes sida där man ändrar kort eller avslutar."""
+        sub = json.loads(store.get_setting(f"stripe:sub:{user_id}") or "{}")
+        stripe = self.stripe()
+        if not sub.get("customer") or not stripe:
+            self.send_html(chat, "Du har ingen kortprenumeration. Har du betalat på annat sätt: hör av dig till ägaren.")
+            return
+        try:
+            url = stripe.portal_link(str(sub["customer"]))
+        except (NotifyError, OSError) as e:
+            log.warning("Stripe: kunde inte öppna kundportalen (%s) – slå på den under Stripe › Inställningar › "
+                        "Kundportal", getattr(e, "status", type(e).__name__))
+            url = None
+        if url:
+            self.send_html(chat, f"<b>💳 Din prenumeration</b>\nÄndra kort eller avsluta här: <a href=\"{escape(url)}\">"
+                                 "Öppna</a>\nAvslutar du är du med till slutet av perioden du betalat för.")
+        else:
+            self.send_html(chat, "Det gick inte att öppna prenumerationen just nu – hör av dig till ägaren.")
 
     def run(self, until: float | None = None) -> None:
         """Lyssnar tills time.monotonic() når until (None = för alltid)."""
@@ -2964,6 +3230,7 @@ class LegitListener:
                     {"command": "folj", "description": "Följ en annons: meddelande vid prissänkning eller när den säljs"},
                     {"command": "foljer", "description": "Visa annonserna du följer"},
                     {"command": "avfolj", "description": "Sluta följa, t.ex. /avfolj 2 eller /avfolj alla"},
+                    {"command": "prenumeration", "description": "Ändra kort eller avsluta din prenumeration"},
                     {"command": "hjalp", "description": "Hur legitcheck fungerar"}])}, timeout=10)
             except TelegramError:
                 pass
@@ -2979,6 +3246,9 @@ class LegitListener:
             store.db.close()
 
     def poll(self, store: "Store", wait: int = 0) -> None:
+        if time.monotonic() >= self.next_stripe:  # kortbetalningar – var 20:e sekund medan boten lyssnar
+            self.next_stripe = time.monotonic() + 20
+            self.stripe_check(store)
         params: dict = {"timeout": max(0, wait)}
         if self.offset is not None:
             params["offset"] = self.offset  # bekräftar det som redan hanterats
@@ -3138,6 +3408,9 @@ class LegitListener:
                 link = store.get_setting(f"join:link:{group}") if group else ""
                 self.send_html(chat, "🎁 För att använda koden: ansök först via länken"
                                + (f" {escape(link, quote=False)}" if link else "") + " och skriv sedan koden här.")
+            return
+        if private and command in ("/prenumeration", "/avsluta"):
+            self.subscription_command(chat, user_id, store)
             return
         if private and command == "/discord":
             if self.is_member(store, user_id):
@@ -3344,12 +3617,15 @@ class LegitListener:
         if not self.cfg.get("join_requests", True) or chat != self.group_chat(store) or not isinstance(user_id, int) \
                 or user.get("is_bot"):
             return
+        if self.stripe_join(req, store):
+            return
         name = str(user.get("first_name") or user.get("username") or "Någon")[:30]
         store.add_join_request(user_id, chat, name)
         title = escape(str((req.get("chat") or {}).get("title") or "gruppen"), quote=False)
         # Telegram låter boten skriva till den som ansöker (via user_chat_id) en kort stund efter ansökan.
         reached = self.send_html(req.get("user_chat_id") or user_id, "\n".join(
-            [f"<b>👋 Tack för din ansökan till {title}!</b>", "", "Så här går du med:"] + self.pay_steps(store)))
+            [f"<b>👋 Tack för din ansökan till {title}!</b>", "", "Så här går du med:"] + self.pay_steps(store)
+            + self.card_line(store, user_id)))
         log.info("Ny ansökan till gruppen%s", "" if reached else " (kunde inte skriva till personen)")
         if self.owner(store):
             lines = [f"<b>🆕 Ny ansökan</b>", self.mention(user_id, name, str(user.get("username") or ""))]
@@ -3388,11 +3664,13 @@ class LegitListener:
                 store.set_setting(f"join:discount:{user_id}", code.group(0).upper())
                 self.send_html(chat, "\n".join(["<b>🎟️ Rabattkoden gäller!</b>",
                                                 "Du betalar <b>halva priset</b> för VIP. Betala halva summan och skicka "
-                                                "en skärmdump på betalningen här."]))
+                                                "en skärmdump på betalningen här."] + self.card_line(store, user_id, True)))
             elif code:
                 self.send_html(chat, "Den rabattkoden finns inte eller är redan använd av någon annan.")
             else:
-                self.send_html(chat, "\n".join(["<b>📸 Skärmdump på betalningen</b>"] + self.pay_steps(store)))
+                self.send_html(chat, "\n".join(["<b>📸 Skärmdump på betalningen</b>"] + self.pay_steps(store)
+                                                + self.card_line(store, user_id,
+                                                                 bool(store.get_setting(f"join:discount:{user_id}")))))
             return True
         owner = self.owner(store)
         user = msg.get("from") or {}
@@ -4269,17 +4547,35 @@ class DiscordListener:
             return
         self.api(self.token, "PUT", f"/channels/{thread_id}/thread-members/{user}")
         pay = (store.get_setting("join:payinfo") or "").strip()
-        lines = [f"💎 **Köp VIP** – <@{user}>, den här tråden ser bara du och ägaren.", "",
-                 f"**1. Betala:** {pay}" if pay else "**1. Betala** enligt instruktionerna från ägaren.",
-                 "**2. Skicka en skärmdump** på betalningen här i tråden.",
-                 "**3.** När betalningen är godkänd får du en inbjudan till Telegram-gruppen här – där kommer fynden.",
-                 "", "🎟️ Har du en rabattkod (VIP50-…)? Skriv den här först, så betalar du halva priset."]
+        lines = [f"💎 **Köp VIP** – <@{user}>, den här tråden ser bara du och ägaren.", ""]
+        if card := self.card_link(store, user):
+            lines += [card, "", "**Eller Swish:**"]
+        lines += [f"**1. Betala:** {pay}" if pay else "**1. Betala** enligt instruktionerna från ägaren.",
+                  "**2. Skicka en skärmdump** på betalningen här i tråden.",
+                  "**3.** När betalningen är godkänd får du en inbjudan till Telegram-gruppen här – där kommer fynden.",
+                  "", "🎟️ Har du en rabattkod (VIP50-…)? Skriv den här först, så betalar du halva priset."]
         sent = self.api(self.token, "POST", f"/channels/{thread_id}/messages", {
             "content": "\n".join(lines)[:2000], "allowed_mentions": {"users": [user]}})
         store.set_setting(key, json.dumps({"thread": thread_id, "name": name, "status": "betalar",
                                            "last": str((sent or {}).get("id") or "0"), "since": int(time.time())},
                                           ensure_ascii=False))
         log.info("Discord-köp: öppnade en köptråd")
+
+    def card_link(self, store: "Store", user: str, discount: bool = False) -> str:
+        """Kortbetalning via Stripe för den här personen (tom text utan Stripe)."""
+        key = stripe_key()
+        if not key:
+            return ""
+        stripe = Stripe(key, self.cfg)
+        try:
+            url = stripe.checkout_link(store, f"dc:{user}", discount)
+        except (NotifyError, OSError) as e:
+            log.warning("Stripe: kunde inte skapa en betallänk (%s)", getattr(e, "status", type(e).__name__))
+            return ""
+        if not url:
+            return ""
+        return (f"💳 **Betala med kort / Apple Pay** – {stripe.price_text()}" + (" (första perioden halva priset)" if discount
+                else "") + f", avsluta när du vill: <{url}>\nDå får du inbjudan till Telegram-gruppen här direkt, utan skärmdump.")
 
     def check_purchases(self, store: "Store") -> None:
         """Läser köptrådarna (skärmdumpar, rabattkoder) och skriver ägarens beslut i dem."""
@@ -4343,6 +4639,8 @@ class DiscordListener:
             elif code and store.redeem_referral_code(code.group(0), -int(user)):
                 state["discount"] = code.group(0).upper()
                 reply = "🎟️ Rabattkoden gäller – du betalar **halva priset**. Betala och skicka skärmdumpen här."
+                if card := self.card_link(store, user, discount=True):
+                    reply += "\n" + card
             elif code:
                 reply = "Den rabattkoden finns inte eller är redan använd av någon annan."
             elif state.get("status") == "väntar":
@@ -5224,6 +5522,65 @@ class Bot:
     GIVEAWAY_EMOJI = "🎉"
     GIVEAWAY_BONUS_MAX = 20  # extra lotter för inbjudningar, högst
 
+    SUBSCRIPTION_EVERY = 6 * 3600  # sekunder mellan kollarna av kortprenumerationerna
+
+    def check_subscriptions(self, now: float | None = None) -> list[str]:
+        """Kortprenumerationer som avslutats eller inte betalats: personen tas bort ur gruppen (kan gå med igen)."""
+        key = stripe_key()
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        if not key or self.dry_run or not self.store or not tg:
+            return []
+        now = now or time.time()
+        if now - float(self.store.get_setting("stripe:checked") or 0) < self.SUBSCRIPTION_EVERY:
+            return []
+        self.store.set_setting("stripe:checked", str(int(now)))
+        stripe, removed = Stripe(key, self.cfg), []
+        for setting, raw in self.store.settings_starting_with("stripe:sub:"):
+            info = json.loads(raw or "{}")
+            if not info.get("sub"):
+                continue
+            user_id = int(setting.rsplit(":", 1)[1])
+            try:
+                status = (stripe.api(key, "GET", f"/v1/subscriptions/{info['sub']}") or {}).get("status")
+            except NotifyError as e:
+                if e.status != 404:
+                    log.warning("Stripe: kunde inte kolla en prenumeration (%s)", e.status)
+                    continue
+                status = "canceled"
+            if status not in STRIPE_ENDED:
+                continue
+            row = self.store.membership(user_id)
+            chat = row[0] if row else str(tg.chat_id)
+            try:  # "kick": bannlys och häv direkt, så att personen kan gå med igen
+                http_post_json(f"{tg.api}/banChatMember", {"chat_id": chat, "user_id": user_id})
+                http_post_json(f"{tg.api}/unbanChatMember", {"chat_id": chat, "user_id": user_id, "only_if_banned": True})
+            except NotifyError as e:
+                why = e.description.lower()
+                if "administrator" not in why and "owner" not in why and "not found" not in why:
+                    log.warning("Stripe: kunde inte ta bort en medlem (%s)", e.status)
+                    continue
+            except OSError:
+                continue
+            self.store.set_membership(user_id, chat, "slut")
+            self.store.set_setting(setting, "")
+            link = self.store.get_setting(f"join:link:{chat}") or ""
+            try:
+                tg.send_private(str(user_id), Message("💳 Din prenumeration har slutat", [
+                    "Du är inte längre med i gruppen. Tack för att du var med!",
+                    "Vill du komma tillbaka: ansök igen" + (f" – {link}" if link else ".")], "", buttons=[]))
+            except Exception:
+                pass
+            removed.append(str(user_id))
+        if removed:
+            log.info("Stripe: tog bort %d vars prenumeration slutat.", len(removed))
+            if tg.fallback_chat:
+                try:
+                    tg.send_private(tg.fallback_chat, Message("💳 Prenumerationer som slutat", [
+                        f"{len(removed)} medlem(mar) slutade betala och togs bort ur gruppen."], "", buttons=[]))
+                except Exception:
+                    pass
+        return removed
+
     VIP_COUNT_EVERY = 1800  # sekunder – Discord tillåter bara två namnbyten per kanal och tio minuter
 
     def vip_member_count(self) -> int | None:
@@ -6008,7 +6365,8 @@ class Bot:
                              (self.discord_daily, "Discord-tipset och -sammanfattningen"),
                              (self.check_trials, "provveckorna"),
                              (self.discord_giveaway, "veckans giveaway"),
-                             (self.discord_vip_count, "antalet VIP-medlemmar i Discord")):
+                             (self.discord_vip_count, "antalet VIP-medlemmar i Discord"),
+                             (self.check_subscriptions, "kortprenumerationerna")):
             try:
                 report()
             except Exception:

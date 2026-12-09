@@ -1370,6 +1370,129 @@ class LegitTelegram(FakeTelegram):
         return super().__call__(token, method, params, timeout)
 
 
+class FakeStripe:
+    """Låtsas-Stripe: priser, betalsidor och prenumerationer i minnet."""
+
+    def __init__(self):
+        self.calls, self.sessions, self.subs, self.prices = [], {}, {}, []
+
+    def __call__(self, key, method, path, params=None, timeout=20):
+        self.calls.append((method, path, params))
+        if path == "/v1/prices" and method == "GET":
+            return {"data": self.prices}
+        if path == "/v1/prices":
+            self.prices.append({"id": "price_1", **params})
+            return self.prices[-1]
+        if path == "/v1/checkout/sessions":
+            sid = f"cs_{len(self.sessions) + 1}"
+            self.sessions[sid] = {"id": sid, "url": f"https://checkout.stripe.test/{sid}", "status": "open"}
+            return self.sessions[sid]
+        if path.startswith("/v1/checkout/sessions/"):
+            return self.sessions[path.rsplit("/", 1)[1]]
+        if path.startswith("/v1/subscriptions/"):
+            return {"status": self.subs.get(path.rsplit("/", 1)[1], "active")}
+        if path.startswith("/v1/coupons/"):
+            raise vb.NotifyError(404, '{"description": "No such coupon"}')
+        if path == "/v1/billing_portal/sessions":
+            return {"url": "https://billing.stripe.test/p"}
+        return {}
+
+    def pay(self, sid):
+        self.sessions[sid].update(status="complete", payment_status="paid", subscription="sub_9", customer="cus_9")
+
+
+class StripeTests(unittest.TestCase):
+    GROUP = "-1001"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / "bot.db"
+        self.store = vb.Store(self.db)
+        self.addCleanup(self.store.db.close)
+        self.fake = FakeStripe()
+        self.sent = []
+
+        def telegram(url, payload, timeout=20):
+            method = url.rsplit("/", 1)[1]
+            self.sent.append((method, payload))
+            if method == "createChatInviteLink":
+                return {"ok": True, "result": {"invite_link": "https://t.me/+stripe1"}}
+            return {"ok": True, "result": {"message_id": 1}}
+        patcher = mock.patch.object(vb, "http_post_json", side_effect=telegram)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.listener = vb.LegitListener(TOKEN, self.db, make_cfg(), [], LEGIT_TIPS, fixed_chat=self.GROUP,
+                                         api=LegitTelegram(), client=FakeListingClient())
+        self.listener.stripe_client = vb.Stripe("sk_test", make_cfg(), api=self.fake)
+        self.store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
+
+    def test_card_payment_lets_the_applicant_in_automatically(self):
+        self.store.add_join_request(7, self.GROUP, "Kalle")
+        line = self.listener.card_line(self.store, 7)
+        self.assertIn("https://checkout.stripe.test/cs_1", line[0])
+        self.assertIn("150 kr/månad", line[0])
+        price = next(p for m, path, p in self.fake.calls if m == "POST" and path == "/v1/prices")
+        self.assertEqual((price["unit_amount"], price["currency"], price["recurring"]), (15000, "sek", {"interval": "month"}))
+        self.assertEqual(self.listener.card_line(self.store, 7), line)       # samma länk igen, ingen ny betalsida
+        self.assertEqual(self.listener.stripe_check(self.store), 0)          # inte betalt än
+        self.fake.pay("cs_1")
+        self.assertEqual(self.listener.stripe_check(self.store), 1)
+        self.assertIn(("approveChatJoinRequest", {"chat_id": self.GROUP, "user_id": 7}), self.sent)
+        self.assertEqual(self.store.membership(7)[1], "stripe")
+        self.assertEqual(self.store.join_request(7)[2], "insläppt")
+        self.assertEqual(json.loads(self.store.get_setting("stripe:sub:7")), {"sub": "sub_9", "customer": "cus_9"})
+        self.assertEqual(self.listener.stripe_check(self.store), 0)          # bara en gång
+
+    def test_discount_code_gives_half_price_on_card(self):
+        self.listener.card_line(self.store, 7, discount=True)
+        session = next(p for m, path, p in self.fake.calls if path == "/v1/checkout/sessions")
+        self.assertEqual(session["discounts"], [{"coupon": vb.STRIPE_COUPON}])
+        coupon = next(p for m, path, p in self.fake.calls if m == "POST" and path == "/v1/coupons")
+        self.assertEqual((coupon["percent_off"], coupon["duration"]), (50, "once"))
+
+    def test_discord_buyer_gets_an_invite_that_lets_them_in(self):
+        self.store.set_setting("dpay:user:42", json.dumps({"thread": "t1", "name": "kalle", "status": "betalar"}))
+        stripe = self.listener.stripe()
+        stripe.checkout_link(self.store, "dc:42")
+        self.fake.pay("cs_1")
+        self.listener.stripe_check(self.store)
+        invite = dict(self.sent)["createChatInviteLink"]
+        self.assertTrue(invite["creates_join_request"])
+        state = json.loads(self.store.get_setting("dpay:user:42"))
+        self.assertEqual((state["status"], state["link"], state["notify"]), ("godkänd", "https://t.me/+stripe1", True))
+        self.sent.clear()
+        self.listener.join_request({"chat": {"id": int(self.GROUP)}, "from": {"id": 8, "first_name": "Kalle"},
+                                    "invite_link": {"name": invite["name"], "invite_link": "https://t.me/+stripe1"},
+                                    "user_chat_id": 8}, self.store)
+        self.assertIn(("approveChatJoinRequest", {"chat_id": self.GROUP, "user_id": 8}), self.sent)
+        self.assertEqual(self.store.membership(8)[1], "stripe")
+        self.assertNotIn("Tack för din ansökan", " ".join(str(p) for _, p in self.sent))  # ingen vanlig ansökan
+
+    def test_ended_subscriptions_are_removed_from_the_group(self):
+        self.store.set_membership(7, self.GROUP, "stripe")
+        self.store.set_setting("stripe:sub:7", json.dumps({"sub": "sub_7", "customer": "cus_7"}))
+        self.store.set_membership(8, self.GROUP, "stripe")
+        self.store.set_setting("stripe:sub:8", json.dumps({"sub": "sub_8", "customer": "cus_8"}))
+        self.fake.subs["sub_7"] = "canceled"
+        tg = vb.TelegramNotifier(TOKEN, self.GROUP, store=self.store)
+        bot = vb.Bot(make_cfg(), [], FakeClient(), self.store, [tg])
+        with mock.patch.dict(os.environ, {"STRIPE_SECRET_KEY": "sk_test"}), mock.patch.object(vb, "stripe_api", self.fake), \
+                self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.check_subscriptions(now=1_000_000), ["7"])
+            self.assertEqual(bot.check_subscriptions(now=1_000_100), [])          # högst var 6:e timme
+        self.assertIn(("banChatMember", {"chat_id": self.GROUP, "user_id": 7}), self.sent)
+        self.assertEqual(self.store.membership(7)[1], "slut")
+        self.assertEqual(self.store.membership(8)[1], "stripe")
+
+    def test_subscription_command_links_to_the_portal(self):
+        self.store.set_setting("stripe:sub:7", json.dumps({"sub": "sub_7", "customer": "cus_7"}))
+        self.listener.subscription_command("7", 7, self.store)
+        self.assertIn("https://billing.stripe.test/p", self.sent[-1][1]["text"])
+        self.listener.subscription_command("8", 8, self.store)
+        self.assertIn("ingen kortprenumeration", self.sent[-1][1]["text"])
+
+
 class RequireKeywordsTests(unittest.TestCase):
     def test_model_name_must_be_in_the_title(self):
         cfg = make_cfg()

@@ -476,6 +476,13 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   får rollen när servern låses. Låsningen kräver **Server Members Intent** (Developer Portal › Bot ›
   Privileged Gateway Intents); utan den låses servern inte. Ändras texten i `GUIDE` i
   `discord_setup.py` uppdaterar Bygg Discord-servern de fästa meddelandena.
+- **💳 Kortbetalning med Stripe (valfritt):** med hemligheten `STRIPE_SECRET_KEY` får den som ansöker
+  i Telegram, och köparen i #köp-vip, en egen betallänk för kort och Apple Pay – en prenumeration på
+  `stripe_price` kr per `stripe_interval` (150 kr/månad). Boten kollar betalningarna var 20:e sekund medan
+  den kör och släpper in direkt, utan skärmdump; du får ett meddelande i ansökningschatten. VIP50-koder
+  ger halva priset första perioden. Medlemmen ändrar kort eller avslutar med `/prenumeration`. Var 6:e
+  timme kollar boten prenumerationerna och tar bort den vars prenumeration avslutats eller inte betalats.
+  Ingen server eller webhook behövs. Swish via `/betalinfo` finns kvar bredvid.
 - **💳 Köp VIP i Discord:** i #köp-vip skriver man *köp*. Boten tar bort meddelandet och öppnar
   en privat tråd (bara köparen och du ser den) med priset från `/betalinfo`. Köparen skickar en
   skärmdump på betalningen i tråden, och den kommer till din ansökningschatt i Telegram med
