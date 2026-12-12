@@ -2873,7 +2873,7 @@ class TuneAndFollowTests(unittest.TestCase):
 class StatsTopicTests(unittest.TestCase):
     def test_stats_text(self):
         cfg = make_cfg()
-        searches = [make_search(cfg, name="Moncler", brands={"Moncler": 3000}),
+        searches = [make_search(cfg, name="Moncler", brands={"Moncler": 3000}, tags=["Dunjacka"]),
                     make_search(cfg, name="Burberry", brands={"Burberry": 1000, "Burberrys": 1000}),
                     make_search(cfg, name="Nudie", brands={"Nudie": 400})]
         rows = [("Moncler", "Moncler", 1500, "SÅLD", 300), ("Moncler", "Moncler", 1200, "SÅLD", 900),
@@ -2882,13 +2882,15 @@ class StatsTopicTests(unittest.TestCase):
                 ("Nudie", "Nudie Jeans", 200, None, None), ("Nudie", "Nudie Jeans", 200, None, None),
                 ("Nudie", "Nudie Jeans", 200, "SÅLD", 600), ("Nudie", "Nudie Jeans", 200, None, None)]
         text = vb.stats_text(rows, searches, cfg, "9/11")
-        self.assertIn("9 fynd, varav 5 sålda (55 %).", text)
-        self.assertIn("🥇 Moncler – hälften inom 5 min", text)
-        self.assertIn("🥈 Burberry – hälften inom 2 tim", text)
-        self.assertIn("🥇 Burberry – 2 av 2 fynd sålda", text)
-        self.assertIn("🥈 Moncler – 2 av 3 fynd sålda", text)
-        self.assertIn("🥇 Moncler – ≈ +1 350 kr", text)
-        self.assertIn("• Nudie Jeans – 1 av 4 sålda", text)
+        self.assertIn("<b>9 fynd, varav 5 sålda (55 %).</b>", text)
+        self.assertIn("Hälften av de sålda såldes inom 15 min, med ≈ +720 kr i snittvinst.", text)
+        self.assertIn("<b>👕 Per typ av plagg</b>\n• Dunjackor – 67 % sålda (2 av 3)", text)
+        self.assertIn("🥇 Moncler – 67 % sålda (2 av 3) · hälften inom 5 min · ≈ +1 350 kr", text)   # minst 3 fynd
+        self.assertIn("🥈 Nudie Jeans – 25 % sålda (1 av 4) · hälften inom 10 min · ≈ +200 kr", text)
+        self.assertIn("🥇 Moncler – hälften inom 5 min (67 % sålda)", text)
+        self.assertIn("🥈 Burberry – hälften inom 2 tim (100 % sålda)", text)
+        self.assertIn("🥇 Moncler – ≈ +1 350 kr (67 % sålda)", text)
+        self.assertIn("• Nudie Jeans – 25 % sålda (1 av 4)", text)
         self.assertNotIn("Burberrys", text)
         self.assertIn("Inga fynd än", vb.stats_text([], searches, cfg, "9/11"))
 

@@ -2897,53 +2897,74 @@ def discord_brand_channel(brand: str) -> str:
 
 
 def stats_text(rows: list[tuple], searches: list[Search], cfg: dict, today: str) -> str:
-    """Flikens statistik: vilka märken bland gruppens fynd som säljs snabbast, mest och med störst vinst.
-    rows: (sökning, märke, vinst, status, sekunder till såld) per fynd de senaste 30 dagarna."""
+    """Flikens statistik i procent: hur stor andel av fynden som säljs per märke och typ av plagg, hur snabbt och
+    med hur stor vinst. rows: (sökning, märke, vinst, status, sekunder till såld) per fynd de senaste 30 dagarna."""
     by_name = {s.name: s for s in searches}
     brands: dict[str, dict] = {}
+    kinds: dict[str, dict] = {}
     for search, brand, profit, status, after in rows:
         rule = by_name[search].rule_for(brand) if search in by_name else None
         label = rule.label if rule and rule.label != "övriga märken" else brand
-        name = brand_name(label)
-        b = brands.setdefault(name, {"deals": 0, "sold": [], "profit": []})
-        b["deals"] += 1
-        if status == "SÅLD" and after is not None:
-            b["sold"].append(after)
-            b["profit"].append(profit)
+        kind = topic_for(by_name[search].tags, cfg) if search in by_name else None
+        for group, key in ((brands, brand_name(label)), (kinds, kind)):
+            if not key:
+                continue
+            b = group.setdefault(key, {"deals": 0, "sold": [], "profit": []})
+            b["deals"] += 1
+            if status == "SÅLD" and after is not None:
+                b["sold"].append(after)
+                b["profit"].append(profit)
 
     def median(xs):
         xs = sorted(xs)
         return xs[(len(xs) - 1) // 2]
 
-    medals = ["🥇", "🥈", "🥉", "4.", "5."]
-    sold_some = {n: b for n, b in brands.items() if len(b["sold"]) >= 2}
-    fastest = sorted(sold_some.items(), key=lambda x: median(x[1]["sold"]))[:5]
-    most = sorted(((n, b) for n, b in brands.items() if b["sold"]), key=lambda x: (-len(x[1]["sold"]), -len(x[1]["sold"]) / x[1]["deals"], x[0]))[:5]
-    richest = sorted(sold_some.items(), key=lambda x: -sum(x[1]["profit"]) / len(x[1]["profit"]))[:5]
-    slow = sorted(((n, b) for n, b in brands.items() if b["deals"] >= 4),
-                  key=lambda x: (len(x[1]["sold"]) / x[1]["deals"], -x[1]["deals"]))[:3]
+    def pct(b) -> int:
+        return round(100 * len(b["sold"]) / b["deals"])
+
+    def facts(b) -> str:
+        out = f"{pct(b)} % sålda ({len(b['sold'])} av {b['deals']})"
+        if b["sold"]:
+            out += f" · hälften {within(median(b['sold']))} · ≈ +{money(sum(b['profit']) / len(b['profit']))} kr"
+        return out
+
     e = lambda t: escape(t, quote=False)
+    medals = ["🥇", "🥈", "🥉"] + [f"{n}." for n in range(4, 16)]
     lines = ["<b>📊 Det här säljs bäst</b>",
              "Bland gruppens fynd de senaste 30 dagarna – uppdateras varje dag.", ""]
     total = sum(b["deals"] for b in brands.values())
-    sold = sum(len(b["sold"]) for b in brands.values())
+    sold = [t for b in brands.values() for t in b["sold"]]
+    profits = [x for b in brands.values() for x in b["profit"]]
     if not total:
         return "\n".join(lines + ["Inga fynd än – statistiken kommer när de första fynden har hunnit säljas."])
-    lines.append(f"{total} fynd, varav {sold} sålda ({sold * 100 // total} %).")
+    lines.append(f"<b>{total} fynd, varav {len(sold)} sålda ({len(sold) * 100 // total} %).</b>")
+    if sold:
+        lines.append(f"Hälften av de sålda såldes {within(median(sold))}, med ≈ +{money(sum(profits) / len(profits))} kr "
+                     "i snittvinst.")
+    ranked = sorted(((n, b) for n, b in brands.items() if b["deals"] >= 3), key=lambda x: (-pct(x[1]), -x[1]["deals"], x[0]))
+    sold_some = {n: b for n, b in brands.items() if len(b["sold"]) >= 2}
     sections = [
-        ("⚡ Säljs snabbast", [f"{medals[i]} {e(n)} – hälften {within(median(b['sold']))}" for i, (n, b) in enumerate(fastest)]),
-        ("🔥 Flest sålda", [f"{medals[i]} {e(n)} – {len(b['sold'])} av {b['deals']} fynd sålda"
-                           for i, (n, b) in enumerate(most)]),
-        ("💰 Störst vinst per sålt fynd", [f"{medals[i]} {e(n)} – ≈ +{money(sum(b['profit']) / len(b['profit']))} kr"
-                                         for i, (n, b) in enumerate(richest)]),
-        ("🐢 Blir oftast liggande", [f"• {e(n)} – {len(b['sold'])} av {b['deals']} sålda" for n, b in slow]),
+        ("👕 Per typ av plagg", [f"• {e(n)} – {facts(b)}" for n, b in
+                                 sorted(kinds.items(), key=lambda x: (-pct(x[1]), x[0]))]),
+        ("🏆 Störst andel sålda (minst 3 fynd)", [f"{medals[i]} {e(n)} – {facts(b)}" for i, (n, b) in enumerate(ranked[:15])]),
+        ("⚡ Säljs snabbast", [f"{medals[i]} {e(n)} – hälften {within(median(b['sold']))} ({pct(b)} % sålda)"
+                             for i, (n, b) in enumerate(sorted(sold_some.items(), key=lambda x: median(x[1]["sold"]))[:5])]),
+        ("💰 Störst vinst per sålt fynd", [f"{medals[i]} {e(n)} – ≈ +{money(sum(b['profit']) / len(b['profit']))} kr "
+                                         f"({pct(b)} % sålda)" for i, (n, b) in enumerate(
+                                             sorted(sold_some.items(), key=lambda x: -sum(x[1]["profit"]) / len(x[1]["profit"]))[:5])]),
+        ("🐢 Blir oftast liggande", [f"• {e(n)} – {facts(b)}" for n, b in sorted(
+            ((n, b) for n, b in brands.items() if b["deals"] >= 4), key=lambda x: (pct(x[1]), -x[1]["deals"]))[:3]]),
     ]
     for title, items in sections:
         if items:
             lines += ["", f"<b>{title}</b>"] + items
     lines += ["", f"<i>Senast uppdaterad {today}. \"Såld\" = annonsen försvann från Vinted efter att fyndet "
-                  "postades här.</i>"]
-    return "\n".join(lines)
+                  "postades här. Vinsten är en uppskattning.</i>"]
+    text = "\n".join(lines)
+    while len(text) > 4000 and len(ranked) > 5:  # Telegram tillåter 4096 tecken
+        ranked = ranked[:-1]
+        text = "\n".join(l for l in lines if not l.startswith(f"{medals[len(ranked)]} ") or "%" not in l)
+    return text
 
 
 def guide_text(searches: list[Search], cfg: dict) -> str:
@@ -5432,13 +5453,14 @@ class Bot:
         """Statistikfliken räknas om en gång per dag (så att inlägget bara redigeras då)."""
         now = now or datetime.now(STOCKHOLM)
         today = now.date().isoformat()
+        day = f"{today}:v2"  # v2: statistiken i procent – räknas om direkt när formatet ändras
         cached = self.store.get_setting("stats:text")
-        if cached and self.store.get_setting("stats:day") == today:
+        if cached and self.store.get_setting("stats:day") == day:
             return cached
         rows = self.store.deal_outcomes(int(now.timestamp()) - 30 * 86400)
         text = stats_text(rows, self.searches, self.cfg, now.strftime("%-d/%-m"))
         self.store.set_setting("stats:text", text)
-        self.store.set_setting("stats:day", today)
+        self.store.set_setting("stats:day", day)
         return text
 
     def check_sold(self, max_checks: int = 8, deadline: float | None = None) -> int:

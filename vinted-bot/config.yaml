@@ -285,7 +285,7 @@ searches:
   # lönsamt nära taket medan ett vanligt behöver vara betydligt billigare.
   #
   # "min_profit" sattes först så att varje sökning gav högst ungefär två notiser per
-  # dygn (uppmätt på vinted.se i oktober 2026) och sänktes sedan 15 % för fler fynd.
+  # dygn (uppmätt på vinted.se i oktober 2026) och sänktes sedan 15 % för fler fynd, och 15 % till i december 2026 (utom Valentino, Lanvin och Superdry).
   # Populära märken som Ralph Lauren och Supreme har så många billiga annonser
   # att i stort sett bara plagg med bonusord (t.ex. "polo bear", "box logo")
   # räcker. Vill du ha fler notiser sänker du min_profit, färre höjer du den.
@@ -297,7 +297,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 450          # så att selvage-jeansen kommer med
-    min_profit: 180
+    min_profit: 150
     brands:
       Nudie: 380            # median ~400 kr, undre kvartil ~300 kr
     premium_keywords:
@@ -309,7 +309,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 200
-    min_profit: 170
+    min_profit: 140
     brands:
       Replay: 320           # median ~350 kr, undre kvartil ~200 kr
     premium_keywords:
@@ -320,7 +320,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 320
-    min_profit: 140
+    min_profit: 120
     brands:
       Dondup: 480           # median ~500 kr, undre kvartil ~400 kr
 
@@ -329,7 +329,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 250
-    min_profit: 150
+    min_profit: 130
     brands:
       Diesel: 260           # median ~256 kr, undre kvartil ~155 kr – vanliga Diesel måste vara riktigt billiga
     premium_keywords:
@@ -343,7 +343,7 @@ searches:
     catalog: [257]
     tags: [Jeans, Bootcut]
     max_price: 300
-    min_profit: 160
+    min_profit: 140
     require_keywords: [bootcut, boot cut, flare, flared, dzwony, "517", "527", zatiny, bell bottom, utsvängd, utsvängda, schlag]
     brands:
       True Religion: 800
@@ -364,7 +364,7 @@ searches:
     catalog: [257]
     tags: [Jeans, Bootcut]
     max_price: 300
-    min_profit: 150
+    min_profit: 130
     brands:
       True Religion: 700    # median ~750 kr
       Diesel: 500
@@ -375,7 +375,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 300
-    min_profit: 130
+    min_profit: 110
     brands:
       True Religion: 700
       Rock Revival: 650     # median ~730 kr
@@ -394,7 +394,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 300
-    min_profit: 130
+    min_profit: 110
     brands:
       Evisu: 800
       True Religion: 700
@@ -410,7 +410,7 @@ searches:
     query: ""
     catalog: [2535]
     tags: [Fältjacka]
-    min_profit: 290
+    min_profit: 250
     brands:
       Stone Island:        {resale: 2000, max_price: 1100, suspicious_below: 500}
       "C.P. Company":      {resale: 1600, max_price: 900,  suspicious_below: 400}
@@ -428,7 +428,7 @@ searches:
     tags: [Jacka]
     min_price: 150          # under det är det inte en jacka (fraktannonser m.m.)
     max_price: 750
-    min_profit: 300         # december 2026: ~115 nya per dygn, median ~990 kr, undre kvartil ~600 kr
+    min_profit: 260         # december 2026: ~115 nya per dygn, median ~990 kr, undre kvartil ~600 kr
     suspicious_below: 200
     exclude_keywords: [vest, väst, kamizelka, bezrękawnik, gilet, weste, style, styl, w stylu, type, inspo]
     brands:
@@ -453,7 +453,7 @@ searches:
     catalog: [1206]
     tags: [Fältjacka]
     max_price: 550
-    min_profit: 210
+    min_profit: 180
     brands:
       Ralph Lauren: 1000    # median ~1 200 kr
       Lauren Ralph Lauren: ignorera
@@ -473,7 +473,7 @@ searches:
     tags: [Dunjacka]
     min_price: 900          # under det är det nästan alltid kopior eller barnjackor
     max_price: 2400
-    min_profit: 1680
+    min_profit: 1430
     suspicious_below: 1500  # Moncler är det mest kopierade märket – var extra noga
     brands:
       Moncler: 3200         # median ~3 500 kr, undre kvartil ~2 000 kr
@@ -487,7 +487,7 @@ searches:
     tags: [Dunjacka]
     min_price: 900
     max_price: 2300
-    min_profit: 1590
+    min_profit: 1350
     suspicious_below: 1500
     brands:
       Canada Goose: 3000    # median ~3 400 kr, undre kvartil ~2 100 kr
@@ -500,7 +500,7 @@ searches:
     tags: [Dunjacka]
     min_price: 400
     max_price: 1400
-    min_profit: 920
+    min_profit: 780
     brands:
       "Arc'teryx": 2000        # median ~2 100 kr, undre kvartil ~1 550 kr
     premium_keywords:
@@ -515,7 +515,7 @@ searches:
     tags: [Dunjacka]
     min_price: 300
     max_price: 900
-    min_profit: 600
+    min_profit: 510
     suspicious_below: 500
     brands:
       Parajumpers: 1300     # median ~1 450 kr, undre kvartil ~900 kr
@@ -527,7 +527,7 @@ searches:
     catalog: [2536]
     tags: [Dunjacka]
     max_price: 600
-    min_profit: 280
+    min_profit: 240
     brands:
       Patagonia: 950        # median ~925 kr, undre kvartil ~720 kr
     premium_keywords:
@@ -546,7 +546,7 @@ searches:
     tags: [Jacka]
     min_price: 360
     max_price: 1480
-    min_profit: 860
+    min_profit: 730
     suspicious_below: 730   # kolla märket (badge), knapparna och certilogo-koden
     brands:
       Stone Island: 1770    # median ~1 970 kr, undre kvartil ~1 210 kr
@@ -561,7 +561,7 @@ searches:
     tags: [Jacka]
     min_price: 320
     max_price: 1470
-    min_profit: 990
+    min_profit: 840
     suspicious_below: 630   # goggle-jackan är bland det mest kopierade – kolla linserna och etiketterna
     brands:
       "C.P. Company": 1770  # median ~1 970 kr, undre kvartil ~1 060 kr
@@ -574,7 +574,7 @@ searches:
     tags: [Jacka]
     min_price: 420
     max_price: 1500
-    min_profit: 760
+    min_profit: 650
     suspicious_below: 840
     brands:
       Burberry: 1800        # median ~2 000 kr, undre kvartil ~1 400 kr
@@ -591,7 +591,7 @@ searches:
     tags: [Dunjacka]
     min_price: 900          # mycket kopierat – be om kvitto och bilder på märket
     max_price: 2500
-    min_profit: 1470
+    min_profit: 1250
     suspicious_below: 1500
     brands:
       Moose Knuckles: 3000  # median ~3 330 kr, undre kvartil ~1 850 kr
@@ -603,7 +603,7 @@ searches:
     tags: [Jacka]
     min_price: 320
     max_price: 1190
-    min_profit: 590
+    min_profit: 500
     suspicious_below: 700   # kopior av Beta och Atom är vanliga
     brands:
       "Arc'teryx": 1430     # median ~1 580 kr, undre kvartil ~1 060 kr
@@ -617,7 +617,7 @@ searches:
     catalog: [1206]
     tags: [Jacka]
     max_price: 1500
-    min_profit: 420
+    min_profit: 360
     brands:
       Herno: 1800           # median ~2 000 kr, undre kvartil ~1 400 kr (få annonser)
     premium_keywords:
@@ -628,7 +628,7 @@ searches:
     catalog: [2052]
     tags: [Jacka]
     max_price: 730
-    min_profit: 520
+    min_profit: 440
     suspicious_below: 240
     brands:
       Ralph Lauren: 880     # median ~980 kr, undre kvartil ~530 kr
@@ -647,7 +647,7 @@ searches:
     catalog: [1206]
     tags: [Jacka]
     max_price: 670
-    min_profit: 470
+    min_profit: 400
     suspicious_below: 230
     brands:
       Woolrich: 810         # median ~900 kr, undre kvartil ~520 kr
@@ -660,7 +660,7 @@ searches:
     catalog: [2052]
     tags: [Jacka]
     max_price: 580
-    min_profit: 320
+    min_profit: 270
     brands:
       Patagonia: 700        # median ~780 kr, undre kvartil ~520 kr
     premium_keywords:
@@ -673,7 +673,7 @@ searches:
     catalog: [2052]
     tags: [Jacka]
     max_price: 200
-    min_profit: 100
+    min_profit: 80
     brands:
       Hollister: 270        # median ~300 kr, undre kvartil ~180 kr
     premium_keywords:
@@ -687,7 +687,7 @@ searches:
     catalog: [2052]
     tags: [Jacka]
     max_price: 450
-    min_profit: 360
+    min_profit: 310
     brands:
       J.Lindeberg: 680      # median ~750 kr, undre kvartil ~390 kr; ~40 nya annonser per dygn
 
@@ -699,7 +699,7 @@ searches:
     tags: [Tröja]
     min_price: 220
     max_price: 960
-    min_profit: 450
+    min_profit: 380
     suspicious_below: 500   # kolla filtmärket och QR/NFC-etiketten
     brands:
       Moncler: 1160         # median ~1 290 kr, undre kvartil ~750 kr
@@ -709,7 +709,7 @@ searches:
     catalog: [79]
     tags: [Tröja]
     max_price: 700
-    min_profit: 390
+    min_profit: 330
     suspicious_below: 290
     brands:
       Acne Studios: 850     # median ~940 kr, undre kvartil ~650 kr
@@ -720,7 +720,7 @@ searches:
     tags: [Tröja, Skjorta]
     min_price: 140
     max_price: 510
-    min_profit: 200
+    min_profit: 170
     suspicious_below: 270
     brands:
       "C.P. Company": 610   # median ~670 kr, undre kvartil ~450 kr
@@ -732,7 +732,7 @@ searches:
     catalog: [79]
     tags: [Tröja]
     max_price: 640
-    min_profit: 260
+    min_profit: 220
     suspicious_below: 200   # kolla broderiet på hjärtlogan
     brands:
       Ami Paris: 770        # median ~850 kr, undre kvartil ~450 kr
@@ -745,7 +745,7 @@ searches:
     tags: [Tröja]
     min_price: 160
     max_price: 570
-    min_profit: 310
+    min_profit: 260
     suspicious_below: 310
     brands:
       Stone Island: 680     # median ~760 kr, undre kvartil ~520 kr
@@ -759,7 +759,7 @@ searches:
     tags: [Tröja, Skjorta]
     min_price: 120
     max_price: 490
-    min_profit: 250
+    min_profit: 210
     suspicious_below: 230   # rutiga Nova-skjortor kopieras – kolla att rutorna möts i sömmarna
     brands:
       Burberry: 580         # median ~650 kr, undre kvartil ~390 kr
@@ -772,7 +772,7 @@ searches:
     catalog: [79]
     tags: [Tröja]
     max_price: 330
-    min_profit: 210
+    min_profit: 180
     suspicious_below: 110
     brands:
       Ralph Lauren: 350     # median ~390 kr, undre kvartil ~250 kr
@@ -798,7 +798,7 @@ searches:
     catalog: [79]
     tags: [Tröja]
     max_price: 250
-    min_profit: 190
+    min_profit: 160
     brands:
       Abercrombie: 350      # median ~390 kr, undre kvartil ~170 kr
       Abercrombie Kids: ignorera
@@ -813,7 +813,7 @@ searches:
     catalog: [79]
     tags: [Tröja]
     max_price: 190
-    min_profit: 150
+    min_profit: 130
     brands:
       Hollister: 270        # median ~300 kr, undre kvartil ~120 kr
 
@@ -822,7 +822,7 @@ searches:
     catalog: [79]
     tags: [Tröja]
     max_price: 170
-    min_profit: 90
+    min_profit: 80
     brands:
       J.Lindeberg: 240      # median ~200 kr (golftröjor och pikéer), undre kvartil ~150 kr
 
@@ -835,7 +835,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 600
-    min_profit: 310
+    min_profit: 260
     suspicious_below: 250
     brands:
       Jacob Cohën: 720      # median ~800 kr, undre kvartil ~550 kr
@@ -845,7 +845,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 330
-    min_profit: 130
+    min_profit: 110
     brands:
       Tramarossa: 450       # median ~500 kr, undre kvartil ~300 kr
 
@@ -858,7 +858,7 @@ searches:
     catalog: [257]
     tags: [Jeans]
     max_price: 1300         # taket för de japanska märkena – vanliga Levi's måste vara under ~280 kr
-    min_profit: 220
+    min_profit: 190
     require_keywords: [selvedge, selvage, redline]
     brands:                 # Nudie selvage tas av sökningen Nudie Jeans
       "Levi's": {resale: 550, max_price: 600}  # Levi's selvedge median ~610 kr; LVC/Big E får plus nedan
@@ -891,7 +891,7 @@ searches:
     tags: [Jacka]
     min_price: 150
     max_price: 900
-    min_profit: 450         # vintage fårskinn: median ~1 150 kr, många sparar annonserna
+    min_profit: 380         # vintage fårskinn: median ~1 150 kr, många sparar annonserna
     resale: 850
     require_keywords: [shearling, kożuch, fårskinn, sheepskin, lammfell, mouton, b-3, aviator, pilotka]
     exclude_keywords: [faux, fake, sztuczny, sztuczne, eko, ekoskóra, ekologiczna, teddy, sherpa, imitation, fuskpäls,
@@ -916,7 +916,7 @@ searches:
     catalog: [79]
     tags: [Tröja]
     max_price: 280
-    min_profit: 160
+    min_profit: 140
     suspicious_below: 120
     brands:
       Stüssy: 420           # median ~455 kr
@@ -926,7 +926,7 @@ searches:
     catalog: [79]
     tags: [Tröja]
     max_price: 380
-    min_profit: 180
+    min_profit: 150
     brands:
       Patagonia: 420
     premium_keywords:       # fleecen (Synchilla, Retro, Better Sweater) är mest eftersökt
@@ -944,7 +944,7 @@ searches:
     catalog: [2536, 2051]
     tags: [Dunjacka]
     max_price: 600
-    min_profit: 440         # ~19 nya per dygn, median ~1 000 kr
+    min_profit: 370         # ~19 nya per dygn, median ~1 000 kr
     brands:
       Colmar: 900
 
@@ -964,7 +964,7 @@ searches:
     tags: [Tröja]
     min_price: 150
     max_price: 1000
-    min_profit: 350
+    min_profit: 300
     suspicious_below: 400
     exclude_keywords: [style, stil, styl, w stylu, type, inspo]
     brands:
@@ -979,7 +979,7 @@ searches:
     tags: [Jacka]
     min_price: 200
     max_price: 1100
-    min_profit: 450
+    min_profit: 380
     suspicious_below: 500
     exclude_keywords: [style, stil, styl, w stylu, type, inspo]
     brands:
@@ -1001,7 +1001,7 @@ searches:
     require_keywords: [shox]
     min_price: 150
     max_price: 520
-    min_profit: 260
+    min_profit: 220
     suspicious_below: 250
     exclude_keywords: [gs, ps, td, toddler, endast kartong, bara kartong, only box, box only]
     brands:
@@ -1040,7 +1040,7 @@ searches:
     tags: [Skor]
     min_price: 300
     max_price: 1500
-    min_profit: 700
+    min_profit: 600
     suspicious_below: 800
     exclude_keywords: [style, stil, styl, w stylu, type, inspo]
     brands:
