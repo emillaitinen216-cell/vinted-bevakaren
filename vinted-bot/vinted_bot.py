@@ -105,6 +105,9 @@ DEFAULTS: dict = {
     "stats_topic": "📊 Statistik",
     "price_topic": "💰 Prischeck",
     "resell_topic": "📈 Resell Guide",
+    "bargain_topic": "🛍️ Eget bruk",     # plagg klart under vanligt pris för den som vill köpa till sig själv; false = av
+    "bargain_share": 0.6,               # ... högst så stor andel av vad plagget brukar säljas för (0.6 = minst 40 % under)
+    "bargain_per_run": 8,               # högst så många per körning
     "wins_topic": "🏆 Vinster",             # öppen flik där medlemmarna visar sina vinster (/sald hamnar också här)      # låst flik: bevaka vilka plagg som helst + hur man resellar bäst         # flik där man skriver ett plagg och får vad det kostar på Vinted
     "remove_unwatched_deals": True,     # ta bort inlägg med märken som tagits bort ur config.yaml
     "owner_alarms": True,               # privat larm till ägaren när boten stått still, spärras eller inte hittar fynd
@@ -695,6 +698,33 @@ def within(seconds: float) -> str:
 
 def money(value: float) -> str:
     return f"{value:,.0f}".replace(",", " ")
+
+
+def bargain_message(deal: Deal, topic: str) -> Message:
+    """Ett billigt plagg för eget bruk: hur mycket under vanligt pris, ingen vinstkalkyl."""
+    it = deal.item
+    under = max(0, round((1 - it.price / deal.resale) * 100))
+    lines = [it.title, f"💰 {money(it.price)} kr · brukar säljas för ≈ {money(deal.resale)} kr",
+             f"📏 {it.size or '–'} · {it.condition or 'okänt skick'}"]
+    if deal.suspicious:
+        lines.append("⚠️ Misstänkt lågt pris – märket kopieras ofta, kolla äktheten (🔍 Legitcheck)")
+    return Message(f"🛍️ {it.brand or 'Plagg'} – {money(it.price)} kr ({under} % under vanligt pris)", lines, it.url,
+                   it.photo, topic=topic, silent=True, topic_only=True)
+
+
+def bargain_text(cfg: dict) -> str:
+    share = float(cfg.get("bargain_share") or 0.6)
+    return "\n".join([
+        f"<b>{escape(str(cfg.get('bargain_topic') or '🛍️ Eget bruk'), quote=False)}</b>",
+        "",
+        "Här kommer plagg från gruppens märken som ligger <b>minst " + f"{round((1 - share) * 100)} %" + " under</b> vad "
+        "de brukar säljas för – men inte tillräckligt billiga för att sälja vidare med vinst.",
+        "",
+        "Perfekt om du vill <b>köpa till dig själv</b>. Fynden kommer utan ljud. Vill du ha ljud för ett märke: "
+        "<code>/bevaka Moncler L</code> privat till boten.",
+        "",
+        "Kolla alltid äktheten (🔍 Legitcheck) och köp med <b>Köp nu</b> på Vinted.",
+    ])
 
 
 def deal_message(deal: Deal, cfg: dict) -> Message:
@@ -1869,6 +1899,7 @@ class Store:
             -- Vinster i veckans giveaway: engångskoder som ger medlemskap utan betalning.
             CREATE TABLE IF NOT EXISTS giveaway_codes (
                 code TEXT PRIMARY KEY, discord_user TEXT, week TEXT, created INTEGER, used_by INTEGER, used_at INTEGER);
+            CREATE TABLE IF NOT EXISTS bargains (item_id INTEGER PRIMARY KEY, ts INTEGER);
             CREATE TABLE IF NOT EXISTS sent (
                 chat_id TEXT, message_id INTEGER, item_id INTEGER, kind TEXT, html TEXT, url TEXT,
                 ts INTEGER, checks INTEGER NOT NULL DEFAULT 0, status TEXT,
@@ -2339,6 +2370,7 @@ class Store:
         self.db.execute("DELETE FROM seen WHERE last_seen < ?", (cutoff,))
         self.db.execute("DELETE FROM seen_by WHERE last_seen < ?", (cutoff,))
         self.db.execute("DELETE FROM sent WHERE ts < ?", (int(time.time()) - 14 * 86400,))
+        self.db.execute("DELETE FROM bargains WHERE ts < ?", (cutoff,))
         # "🙋 Jag tar den" på fynd som inte längre finns kvar i sent.
         self.db.execute("DELETE FROM settings WHERE key LIKE 'claim:%' AND key NOT IN ("
                         "SELECT 'claim:' || chat_id || ':' || message_id FROM sent UNION "
@@ -2993,7 +3025,10 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
     ] + ([
         "Varje märke har också en egen flik med samma fynd, utan ljud – öppna den för att se bara det märket. "
         "Vill du ha ljud för ett märke: <code>/bevaka Moncler</code> privat till boten.",
-    ] if cfg.get("brand_topics") else []) + [
+    ] if cfg.get("brand_topics") else []) + ([
+        f"<b>{escape(str(cfg['bargain_topic']), quote=False)}</b>: plagg klart under vanligt pris för dig som vill köpa "
+        "till dig själv (utan ljud).",
+    ] if cfg.get("bargain_topic") else []) + [
         "",
         "<b>Ett fynd</b>",
         "🔥 Märke – pris (≈ +vinst). Vinsten är en uppskattning: vad plagget brukar säljas för, minus pris, "
@@ -5057,6 +5092,8 @@ class Bot:
                 deal, reason = evaluate(item, search, self.cfg)
                 if deal is None:
                     log.debug("  – %s | %s %.0f kr: %s", item.title[:50], item.brand, item.price, reason)
+                    if reason.startswith(("vinst", "ROI")):  # för lite vinst för att sälja vidare – men kanske billigt
+                        self.maybe_bargain(item, search)
                     continue
                 if self.dry_run:
                     if item.id in self.shown:
@@ -5235,6 +5272,7 @@ class Bot:
         self._cycle_started, self._inspect_off = started, False
         self.apply_tuning()
         self._pauses_left = self.block_pauses
+        self._bargains_sent = 0
         for notifier in self.notifiers:
             if isinstance(notifier, TelegramNotifier):
                 notifier.new_run()
@@ -5245,7 +5283,8 @@ class Bot:
                         notifier.prepare_topics(self.topic_names())
                         notifier.post_info(self.info_pages(), locked={"👋 Välkommen", "📖 Start här",
                                                                       str(self.cfg.get("stats_topic") or ""),
-                                                                      str(self.cfg.get("resell_topic") or "")})
+                                                                      str(self.cfg.get("resell_topic") or ""),
+                                                                      str(self.cfg.get("bargain_topic") or "")})
                     except Exception as e:  # ämnena får aldrig stoppa sökningarna
                         log.warning("Telegram: kunde inte förbereda ämnena (%s) – fortsätter", type(e).__name__)
         try:
@@ -5447,7 +5486,35 @@ class Bot:
             pages[str(resell)] = resell_text()
         if wins := self.cfg.get("wins_topic"):
             pages[str(wins)] = wins_text()
+        if bargain := self.cfg.get("bargain_topic"):
+            pages[str(bargain)] = bargain_text(self.cfg)
         return pages
+
+    def maybe_bargain(self, item: Item, search: Search) -> bool:
+        """Plagg klart under vanligt pris som inte räcker för att sälja vidare: till fliken 🛍️ Eget bruk (utan ljud)."""
+        topic = self.cfg.get("bargain_topic")
+        if not topic or self.dry_run or not self.store \
+                or getattr(self, "_bargains_sent", 0) >= int(self.cfg.get("bargain_per_run") or 8):
+            return False
+        relaxed = replace(search, min_profit=-1e9, min_roi_percent=-1e9)
+        deal, _ = evaluate(item, relaxed, self.cfg)  # samma märke, storlek, ord och skick som vanligt – utan vinstkravet
+        if deal is None or deal.resale <= 0 or item.price > float(self.cfg.get("bargain_share") or 0.6) * deal.resale:
+            return False
+        if self.store.db.execute("SELECT 1 FROM bargains WHERE item_id = ?", (item.id,)).fetchone():
+            return False
+        self.store.db.execute("INSERT OR IGNORE INTO bargains VALUES (?, ?)", (item.id, int(time.time())))
+        self.store.db.commit()
+        msg = bargain_message(deal, str(topic))
+        sent = False
+        for notifier in self.notifiers:
+            if isinstance(notifier, TelegramNotifier):
+                try:
+                    notifier._deliver(msg)
+                    sent = True
+                except Exception as e:
+                    log.warning("Telegram: kunde inte skicka till %s (%s)", topic, type(e).__name__)
+        self._bargains_sent = getattr(self, "_bargains_sent", 0) + 1
+        return sent
 
     def stats_page(self, now: datetime | None = None) -> str:
         """Statistikfliken räknas om en gång per dag (så att inlägget bara redigeras då)."""

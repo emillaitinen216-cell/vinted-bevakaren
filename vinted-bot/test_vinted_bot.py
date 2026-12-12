@@ -1796,12 +1796,12 @@ class GroupFeatureTests(unittest.TestCase):
         bot.run_cycle()
         bot.run_cycle()
         self.assertEqual([p["name"] for p in api.made("createForumTopic")],
-                         ["👋 Välkommen", "📖 Start här", "💬 Snack", "📊 Statistik", "💰 Prischeck", "📈 Resell Guide", "🏆 Vinster", "Dunjackor", "Jackor", "Jeans",
+                         ["👋 Välkommen", "📖 Start här", "💬 Snack", "📊 Statistik", "💰 Prischeck", "📈 Resell Guide", "🏆 Vinster", "🛍️ Eget bruk", "Dunjackor", "Jackor", "Jeans",
                           "Tröjor & skjortor", "Byxor & shorts", "⭐ Dagens bästa"])
         self.assertEqual(len(api.made("getChat")), 2)            # en gång per varv
         self.assertEqual(api.made("sendPhoto"), [])
-        self.assertEqual([p["message_thread_id"] for p in api.made("sendMessage")], [500, 501, 502, 503, 504, 505, 506])  # en gång
-        self.assertEqual([p["message_thread_id"] for p in api.made("closeForumTopic")], [500, 501, 503, 505])  # Snack och Prischeck är öppna
+        self.assertEqual([p["message_thread_id"] for p in api.made("sendMessage")], [500, 501, 502, 503, 504, 505, 506, 507])  # en gång
+        self.assertEqual([p["message_thread_id"] for p in api.made("closeForumTopic")], [500, 501, 503, 505, 507])  # Snack, Prischeck och Vinster är öppna
 
     def test_info_topics_are_written_once_pinned_locked_and_updated(self):
         api = FakeBotApi()
@@ -2038,6 +2038,24 @@ class GroupFeatureTests(unittest.TestCase):
         tg.new_run()
         tg.prepare_topics(names)
         self.assertEqual([p["name"] for p in api.made("createForumTopic")], names)   # alla, i ordning, på tre varv
+
+    def test_cheap_items_for_own_use_go_to_their_own_tab(self):
+        api = FakeBotApi()
+        cfg = make_cfg(quiet_hours=False, topics={"Jeans": ["Jeans"]}, min_roi_percent=25)
+        search = make_search(cfg, tags=["Jeans"], brands={"Nudie": 400}, min_profit=250, max_price=300)
+        bot = vb.Bot(cfg, [search], FakeClient(), self.store, [self.notifier(api)])
+        bot._bargains_sent = 0
+        cheap = item(id=50, price=200, total=218)                  # 50 % under 400 kr, men bara ~133 kr vinst
+        dear = item(id=51, price=300, total=323)                   # 25 % under – inte tillräckligt billigt
+        for it in (cheap, dear, cheap):
+            deal, why = vb.evaluate(it, search, cfg)
+            self.assertIsNone(deal)
+            bot.maybe_bargain(it, search)
+        (sent,) = api.made("sendMessage")                          # en gång, bara det billiga
+        self.assertIn("🛍️ Nudie Jeans – 200 kr (50 % under vanligt pris)", sent["text"])
+        self.assertTrue(sent["disable_notification"])
+        self.assertEqual([p["name"] for p in api.made("createForumTopic")], ["🛍️ Eget bruk"])
+        self.assertIn("🛍️ Eget bruk", bot.topic_names())
 
     def test_no_brand_copy_without_topics(self):
         api = FakeBotApi(forum=False)
