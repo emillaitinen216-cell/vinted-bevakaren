@@ -1,0 +1,130 @@
+# TechSnipes – inställningar för Blocket-boten.
+# Allt här kan ändras utan att röra koden. Priser i kronor.
+
+name: TechSnipes          # gruppens namn i texterna
+price: 149                # medlemskap per månad
+interval: month
+member_days: 30           # så länge en Swish-betalning gäller
+
+# Vad räknas som fynd?
+min_discount: 0.25        # minst 25 % under Blocket-priset för samma modell
+max_discount: 0.65        # mer än 65 % under = troligen trasig/bluff → hoppas över
+min_samples: 8            # marknadspriset kräver minst 8 annonser av modellen
+window_days: 21
+resale_share: 0.92        # vinsten räknas som om du säljer för 92 % av Blocket-priset
+min_profit: 500
+
+# Ord som gör att en annons hoppas över (i rubrik eller beskrivning).
+# "inga sprickor", "inte låst" osv. räknas INTE – boten ser nekningen.
+exclude_keywords:
+  - trasig
+  - sprucken
+  - spricka
+  - sprickor
+  - krossad
+  - defekt
+  - fungerar inte
+  - funkar inte
+  - startar inte
+  - låst
+  - operatörslåst
+  - spärrad
+  - svartlistad
+  - blacklist
+  - reservdel
+  - vattenskad
+  - byte mot
+  - bytes
+  - köpes
+  - endast kartong
+  - tom kartong
+  - attrapp
+  - dummy
+  - replika
+  - kopia
+  - fake
+  - ej original
+  - ej äkta
+  - ej face id
+  - avbetalning
+  - bannad
+
+searches:
+  - name: iPhone
+    q: iphone
+    family: iphone
+    category: "2.93.3217.39"
+    topic: "📱 Mobiler"
+    min_price: 1500
+    min_profit: 600
+
+  - name: Samsung Galaxy
+    q: samsung galaxy
+    family: galaxy
+    category: "2.93.3217.39"
+    topic: "📱 Mobiler"
+    min_price: 1200
+    min_profit: 500
+
+  - name: PlayStation 5
+    q: playstation 5
+    family: ps5
+    category: "2.93.3905.63"
+    topic: "🎮 Konsoler"
+    min_price: 2500
+    min_profit: 700
+    title_exclude: [endast handkontroll, bara handkontroll, kontroll säljes, spel säljes, laddstation]
+
+  - name: Nintendo Switch
+    q: nintendo switch
+    family: switch
+    category: "2.93.3905.63"
+    topic: "🎮 Konsoler"
+    min_price: 800
+    min_profit: 400
+    title_exclude: [joy-con, joycon, endast spel, bara spel, fodral, väska, dockan]
+
+  - name: Grafikkort RTX
+    q: rtx
+    family: gpu
+    category: "2.93.3215.8368"
+    topic: "🖥️ Grafikkort"
+    min_price: 1000
+    min_profit: 600
+    title_exclude: &not_pc [dator, datorn, gamingdator, speldator, pc, laptop, bärbar]
+
+  - name: Grafikkort Radeon
+    q: radeon rx
+    family: gpu
+    category: "2.93.3215.8368"
+    topic: "🖥️ Grafikkort"
+    min_price: 1000
+    min_profit: 600
+    title_exclude: *not_pc
+
+  - name: AirPods
+    q: airpods
+    family: airpods
+    category: "2.93.3906.51"
+    topic: "🎧 AirPods"
+    min_price: 500
+    min_profit: 300
+    exclude_keywords: [endast laddetui, bara laddetui, endast fodral, vänster lur, höger lur, en lur, ena luren]
+
+  - name: MacBook
+    q: macbook
+    family: macbook
+    category: "2.93.3215.43"
+    topic: "💻 MacBook"
+    min_price: 3000
+    min_profit: 1000
+
+# Sajter som köper in elektronik. Boten läser deras "Upp till X kr" en gång per dygn
+# och visar priset under varje fynd för samma modell.
+buyback_sites:
+  - name: Swappie
+    url: https://swappie.com/se/salja/mobil/
+    families: [iphone]
+  - name: Fix My Phone
+    url: https://salja.fixmyphone.se/
+    families: [iphone, galaxy, macbook]

@@ -18,5 +18,12 @@ dator behövs.
 | [`vinted-bot/vinted_bot.py`](vinted-bot/vinted_bot.py) | Själva boten |
 | [`.github/workflows/vinted-bot.yml`](.github/workflows/vinted-bot.yml) | Kör boten var tionde minut |
 
+## TechSnipes – Blocket-boten
+
+En andra bot, för en **betald Telegram-grupp** med underprisad elektronik från
+Blocket: iPhone, Samsung Galaxy, PS5, Nintendo Switch, grafikkort, AirPods och
+MacBook. Varje fynd visar också vad Swappie och Fix My Phone betalar för
+modellen. Allt om den står i [blocket-bot/README.md](blocket-bot/README.md).
+
 Boten är inofficiell och har inget med Vinted att göra. Säljvärdena är
 uppskattningar. Titta alltid på bilder, mått och skick innan du köper.

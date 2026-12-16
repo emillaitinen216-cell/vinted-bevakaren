@@ -1,0 +1,134 @@
+# Kör Blocket-boten (TechSnipes) i molnet var tionde minut, dygnet runt.
+#
+# Engångsinställning: skapa en ny bot hos @BotFather och lägg in dess token som hemlighet
+# med namnet BLOCKET_TELEGRAM_TOKEN (Settings › Secrets and variables › Actions › New
+# repository secret). Skriv sedan till boten privat och tryck Run workflow under Actions.
+# Se blocket-bot/README.md.
+#
+# Varje körning startar själv nästa, tio minuter efter att den började (GitHubs schema
+# startar inte på det här kontot). Blocket-vakten startar om kedjan om den stannar.
+#   Stoppa boten:  Actions › Blocket-boten › ⋯ › Disable workflow
+#   Starta igen:   Enable workflow och sedan Run workflow
+name: Blocket-boten
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: blocket-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write # för att starta nästa körning och se vilka databaser som finns sparade
+
+jobs:
+  bevaka:
+    # Bara i ett publikt repo, där Actions-minuterna är obegränsade (se vinted-bot.yml).
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: blocket-bot
+    steps:
+      - name: Kom ihåg starttiden
+        working-directory: ${{ github.workspace }}
+        run: echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Kolla att Telegram-token finns
+        id: token
+        working-directory: ${{ github.workspace }}
+        env:
+          BLOCKET_TELEGRAM_TOKEN: ${{ secrets.BLOCKET_TELEGRAM_TOKEN }}
+        run: |
+          if [ -z "$BLOCKET_TELEGRAM_TOKEN" ]; then
+            echo "::warning::Hemligheten BLOCKET_TELEGRAM_TOKEN saknas – lägg in den och tryck Run workflow igen."
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.missing != 'true'
+
+      - uses: actions/setup-python@v5
+        if: steps.token.outputs.missing != 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: blocket-bot/requirements.txt
+
+      - run: pip install -r requirements.txt
+        if: steps.token.outputs.missing != 'true'
+
+      - name: Kör testerna
+        if: steps.token.outputs.missing != 'true'
+        run: python -m unittest -q
+
+      # Sedda annonser, marknadspriser, medlemmar och Telegram-läget sparas mellan körningarna.
+      - uses: actions/cache/restore@v4
+        id: db
+        if: steps.token.outputs.missing != 'true'
+        with:
+          path: blocket-bot/blocket_bot.db
+          key: blocket-db-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: blocket-db-
+
+      - name: Kolla att databasen från förra körningen kom med
+        id: check
+        if: steps.token.outputs.missing != 'true' && steps.db.outputs.cache-matched-key == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Finns sparade databaser men ingen gick att hämta: hoppa över hellre än att börja om
+          # från noll (då skulle boten glömma medlemmarna och gruppen).
+          if ! keys=$(gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key blocket-db- \
+                        --limit 1 --json key --jq '.[].key'); then
+            echo "::warning::Kunde inte kolla GitHubs cache – hoppar över den här körningen."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$keys" ]; then
+            echo "::warning::Kunde inte hämta databasen från förra körningen – hoppar över den här körningen."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sök på Blocket och lägg upp fynd
+        id: bot
+        if: steps.token.outputs.missing != 'true' && steps.check.outputs.skip != 'true'
+        timeout-minutes: 13
+        # --tyst: loggarna i ett publikt repo syns för alla – inga fynd, namn eller chatt-id:n.
+        # Söker i högst sju minuter och svarar i Telegram (betalningar, ansökningar) i nio.
+        run: python blocket_bot.py --once --tyst --max-tid 420 --lyssna 570
+        env:
+          BLOCKET_TELEGRAM_TOKEN: ${{ secrets.BLOCKET_TELEGRAM_TOKEN }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }} # kortbetalning (valfritt)
+
+      - uses: actions/cache/save@v4
+        if: always() && (steps.bot.outcome == 'success' || steps.bot.outcome == 'failure')
+        with:
+          path: blocket-bot/blocket_bot.db
+          key: blocket-db-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Starta nästa körning om tio minuter
+        if: (success() || failure()) && steps.token.outputs.missing != 'true'
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BLOCKET_TELEGRAM_TOKEN: ${{ secrets.BLOCKET_TELEGRAM_TOKEN }}
+        run: |
+          started=${STARTED:-$(date +%s)}
+          wait=$(( started + 600 - $(date +%s) ))
+          if [ "$wait" -gt 0 ]; then sleep "$wait"; fi
+          for try in $(seq 1 16); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/blocket-bot.yml" --jq .state || echo okänt)
+            if [ "$state" != "active" ] && [ "$state" != "okänt" ]; then
+              echo "Workflowet är avstängt ($state) – startar ingen ny körning."
+              exit 0
+            fi
+            gh workflow run blocket-bot.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" && exit 0
+            sleep 30
+          done
+          echo "::error::Kunde inte starta nästa körning. Tryck Run workflow under fliken Actions."
+          if [ -f blocket-bot/blocket_bot.py ]; then
+            (cd blocket-bot && python blocket_bot.py --tyst --meddela \
+              "⚠️ Blocket-boten har stannat. Öppna GitHub › Actions › Blocket-boten och tryck Run workflow.") || true
+          fi
+          exit 1
