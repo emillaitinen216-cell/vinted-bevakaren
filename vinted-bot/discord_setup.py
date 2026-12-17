@@ -154,6 +154,9 @@ GUIDE = [
         "**Via Telegram:** ansökningslänken i <#vip-telegram>. Boten skriver till dig med pris och hur du betalar.",
         "Har du en rabattkod (VIP50-…) skriver du den först.",
         "",
+        "## Hjälp",
+        "🎫 Problem eller frågor? Skriv i <#support> – du får en privat ticket som bara du och ägaren ser.",
+        "",
         "## Bra att veta",
         "• Gör alltid en legitcheck och be om bilder på etiketter innan du köper.",
         "• Betala alltid med **Köp nu** på Vinted – aldrig Swish eller länkar i chatten.",
@@ -197,6 +200,16 @@ def layout(link: str) -> list[tuple[str, list[tuple[str, str, bool, str]]]]:
                 "Bryter du mot reglerna kan du bli utkastad.",
             ])),
             ("vip-telegram", "Fynden direkt i mobilen", True, vip_text(link)),
+            ("support", "Behöver du hjälp? Skriv här så öppnas en privat ticket", False, "\n".join([
+                "🎫 **Support**",
+                "",
+                "Har du problem med en betalning, VIP, Telegram-gruppen eller något annat? **Skriv din fråga här.**",
+                "",
+                "Boten flyttar den direkt till en **privat tråd (ticket)** som bara du och ägaren ser, och ägaren "
+                "får besked. Svaret kommer i tråden – håll koll på den i kanallistan.",
+                "",
+                "Vill du köpa VIP? Skriv **köp** i <#köp-vip> i stället.",
+            ])),
             ("giveaway", "Veckans giveaway – vinn VIP", True, "\n".join([
                 "🎁 **Veckans giveaway**",
                 "",

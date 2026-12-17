@@ -3581,7 +3581,7 @@ class DiscordSetupTests(unittest.TestCase):
         import discord_setup
         api, calls = self.fake_discord()
         created = discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0)
-        self.assertEqual(created, ["guide", "välkommen", "regler", "vip-telegram", "giveaway", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
+        self.assertEqual(created, ["guide", "välkommen", "regler", "vip-telegram", "support", "giveaway", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
                                    "mina-vinster", "köp-sälj-byt", "tips", "köp-vip", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack",
                                    "💎 VIP-medlemmar (räknare)"])
         counter = next(p for m, path, p in calls if m == "POST" and p and p.get("type") == 2)
@@ -3733,7 +3733,7 @@ class DiscordSetupTests(unittest.TestCase):
 
         def discord(token, method, path, payload=None, timeout=20):
             if method == "GET" and path == "/guilds/9":
-                return {"system_channel_id": "33"}
+                return {"system_channel_id": "33", "owner_id": "1000"}
             if method == "GET" and "/messages" in path:
                 calls.append((method, path, payload))
                 channel = path.split("/")[2]
@@ -4098,6 +4098,73 @@ class DiscordSetupTests(unittest.TestCase):
         answer = [p["content"] for m, path, p in calls if m == "POST" and path == f"/channels/{tid}/messages"][-1]
         self.assertIn("https://t.me/+engang", answer)
         self.assertEqual(json.loads(store.get_setting("dpay:user:7"))["status"], "godkänd")
+
+    def test_owner_is_added_to_purchase_threads_and_gets_a_link(self):
+        store, listener, inbox, calls = self.discord_listener([{"id": "57", "type": 0, "name": "köp-vip"}])
+        listener.poll(store)
+        inbox["57"] = [[{"id": "101", "content": "köp", "author": {"id": "7", "username": "kalle"}}]]
+        listener.poll(store)
+        tid = next(path for m, path, p in calls if m == "POST" and path.endswith("/messages")
+                   and path != "/channels/57/messages").split("/")[2]
+        self.assertIn(("PUT", f"/channels/{tid}/thread-members/1000", None), calls)   # ägaren ser tråden
+        sent = []
+
+        class FakeTelegram:
+            def owner(self, store):
+                return "1"
+
+            def to_applications(self, store, method, payload):
+                sent.append((method, payload))
+                return True
+        listener.telegram = FakeTelegram()
+        inbox[tid] = [[{"id": "200", "content": "", "author": {"id": "7"},
+                        "attachments": [{"url": "https://cdn.example/kvitto.png", "content_type": "image/png"}]}]]
+        listener.next_threads = 0
+        listener.poll(store)
+        self.assertIn(f"https://discord.com/channels/9/{tid}", sent[0][1]["caption"])
+
+    def test_old_purchase_threads_get_the_owner_added(self):
+        store, listener, inbox, calls = self.discord_listener([{"id": "57", "type": 0, "name": "köp-vip"}])
+        store.set_setting("dpay:user:7", json.dumps({"thread": "777", "name": "Kalle", "status": "väntar",
+                                                     "last": "1", "since": int(time.time())}))
+        listener.poll(store)
+        self.assertIn(("PUT", "/channels/777/thread-members/1000", None), calls)
+        self.assertTrue(json.loads(store.get_setting("dpay:user:7"))["owner_added"])
+
+    def test_support_message_opens_a_private_ticket(self):
+        store, listener, inbox, calls = self.discord_listener([{"id": "58", "type": 0, "name": "support"}])
+        sent = []
+
+        class FakeTelegram:
+            def owner(self, store):
+                return "1"
+
+            def to_applications(self, store, method, payload):
+                sent.append((method, payload))
+                return True
+        listener.telegram = FakeTelegram()
+        listener.poll(store)
+        inbox["58"] = [[{"id": "101", "content": "Jag har betalat men kom inte in", "author": {"id": "7", "username": "kalle"}}]]
+        listener.poll(store)
+        made = [(m, path, p) for m, path, p in calls if m in ("POST", "PUT", "DELETE")]
+        self.assertIn(("DELETE", "/channels/58/messages/101", None), made)  # kanalen hålls tom
+        thread = next(p for m, path, p in made if path == "/channels/58/threads")
+        self.assertEqual((thread["type"], thread["invitable"]), (12, False))
+        self.assertTrue(thread["name"].startswith("Ticket #1"))
+        tid = next(path for m, path, p in made if m == "PUT" and path.endswith("/thread-members/7")).split("/")[2]
+        self.assertIn(("PUT", f"/channels/{tid}/thread-members/1000", None), made)
+        intro = next(p for m, path, p in made if m == "POST" and path == f"/channels/{tid}/messages")
+        self.assertIn("> Jag har betalat men kom inte in", intro["content"])
+        (method, payload), = sent
+        self.assertIn("Ny support-ticket #1", payload["text"])
+        self.assertIn(f"https://discord.com/channels/9/{tid}", payload["text"])
+        # Skriver igen i #support: samma ticket, ingen ny tråd
+        inbox["58"] = [[{"id": "102", "content": "hallå?", "author": {"id": "7", "username": "kalle"}}]]
+        listener.poll(store)
+        self.assertEqual(len([1 for m, path, p in calls if path == "/channels/58/threads"]), 1)
+        last = [p for m, path, p in calls if m == "POST" and path == f"/channels/{tid}/messages"][-1]
+        self.assertIn("hallå?", last["content"])
+        self.assertIn("Nytt i ticketen", sent[-1][1]["text"])
 
     def test_invalid_discount_code_in_discord_purchase_thread(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "57", "type": 0, "name": "köp-vip"}])

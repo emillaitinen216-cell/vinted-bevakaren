@@ -4507,7 +4507,8 @@ class DiscordListener:
 
     def poll(self, store: "Store") -> bool:
         """Svarar på nya meddelanden. False = boten har inga kanaler att lyssna på."""
-        active = [r for r in ("prischeck", "legit-check", "bjud-in", "verifiera", "vip-säljhjälp", "köp-vip", "welcome")
+        active = [r for r in ("prischeck", "legit-check", "bjud-in", "verifiera", "vip-säljhjälp", "köp-vip", "support",
+                              "welcome")
                   if self.channel(store, r)]
         if not active:
             log.info("Discord: hittar varken #prischeck eller #legit-check – kör Bygg Discord-servern.")
@@ -4537,6 +4538,9 @@ class DiscordListener:
                 text = str(message.get("content") or "").strip()
                 if role == "köp-vip":  # vad som helst (även bara en bild) öppnar köptråden
                     self.buy_vip(message, channel, store)
+                    continue
+                if role == "support":  # vad som helst öppnar en ticket
+                    self.open_ticket(message, channel, store)
                     continue
                 if not text:
                     if not (message.get("attachments") or message.get("embeds")) and not self.warned_empty:
@@ -4638,6 +4642,7 @@ class DiscordListener:
         if not thread_id:
             return
         self.api(self.token, "PUT", f"/channels/{thread_id}/thread-members/{user}")
+        owner_added = self.add_owner(thread_id, store)
         pay = (store.get_setting("join:payinfo") or "").strip()
         lines = [f"💎 **Köp VIP** – <@{user}>, den här tråden ser bara du och ägaren.", ""]
         if card := self.card_link(store, user):
@@ -4649,9 +4654,95 @@ class DiscordListener:
         sent = self.api(self.token, "POST", f"/channels/{thread_id}/messages", {
             "content": "\n".join(lines)[:2000], "allowed_mentions": {"users": [user]}})
         store.set_setting(key, json.dumps({"thread": thread_id, "name": name, "status": "betalar",
-                                           "last": str((sent or {}).get("id") or "0"), "since": int(time.time())},
-                                          ensure_ascii=False))
+                                           "last": str((sent or {}).get("id") or "0"), "since": int(time.time()),
+                                           "owner_added": owner_added}, ensure_ascii=False))
         log.info("Discord-köp: öppnade en köptråd")
+
+    def owner_id(self, store: "Store") -> str | None:
+        """Discord-id för serverns ägare (sparas), så att ägaren kan läggas till i de privata trådarna."""
+        saved = store.get_setting("discord:owner")
+        if saved:
+            return saved
+        guild = self.guild()
+        owner = str((self.api(self.token, "GET", f"/guilds/{guild}") or {}).get("owner_id") or "") if guild else ""
+        if owner:
+            store.set_setting("discord:owner", owner)
+        return owner or None
+
+    def add_owner(self, thread: str, store: "Store") -> bool:
+        """Lägger till ägaren i en privat tråd – annars syns den inte i ägarens kanallista."""
+        try:
+            owner = self.owner_id(store)
+            if not owner:
+                return False
+            self.api(self.token, "PUT", f"/channels/{thread}/thread-members/{owner}")
+            return True
+        except NotifyError as e:
+            log.warning("Discord: kunde inte lägga till ägaren i tråden (%s)", e.status)
+            return False
+
+    def thread_link(self, thread) -> str | None:
+        guild = self.guild()
+        return f"https://discord.com/channels/{guild}/{thread}" if guild and thread else None
+
+    # ---- Support: #support → privat ticket-tråd med ägaren, besked i Telegram ----
+
+    def open_ticket(self, message: dict, channel: str, store: "Store") -> None:
+        """Någon skrev i #support: frågan flyttas till en privat tråd som bara personen och ägaren ser."""
+        author = message.get("author") or {}
+        user, name = str(author.get("id")), str(author.get("global_name") or author.get("username") or "Någon")[:40]
+        text = str(message.get("content") or "").strip()
+        files = [str(a.get("url")) for a in message.get("attachments") or [] if a.get("url")]
+        try:  # kanalen ska vara tom – bara den fästa förklaringen
+            self.api(self.token, "DELETE", f"/channels/{channel}/messages/{message['id']}")
+        except NotifyError:
+            pass
+        question = "\n".join(([f"> {line}" for line in text.splitlines()[:15]] if text else []) + files[:4])[:1500]
+        key = f"ticket:user:{user}"
+        state = json.loads(store.get_setting(key) or "{}")
+        if state.get("thread"):
+            try:  # redan en ticket: fortsätt i den
+                self.api(self.token, "POST", f"/channels/{state['thread']}/messages", {
+                    "content": f"<@{user}> skrev i #support:\n{question}" if question else f"<@{user}> din ticket är här 👇",
+                    "allowed_mentions": {"users": [user]}})
+                self.notify_ticket(state["thread"], name, text, store, new=False)
+                return
+            except NotifyError:
+                pass  # tråden är borttagen – gör en ny
+        number = int(store.get_setting("ticket:count") or 0) + 1
+        store.set_setting("ticket:count", str(number))
+        thread = self.api(self.token, "POST", f"/channels/{channel}/threads", {
+            "name": f"Ticket #{number} – {name}"[:90], "type": 12, "invitable": False, "auto_archive_duration": 10080})
+        thread_id = str((thread or {}).get("id") or "")
+        if not thread_id:
+            return
+        self.api(self.token, "PUT", f"/channels/{thread_id}/thread-members/{user}")
+        self.add_owner(thread_id, store)
+        self.api(self.token, "POST", f"/channels/{thread_id}/messages", {
+            "content": "\n".join([f"🎫 **Ticket #{number}** – <@{user}>, den här tråden ser bara du och ägaren.", ""]
+                                 + ([f"**Din fråga:**\n{question}", ""] if question else [])
+                                 + ["Beskriv gärna problemet så noga du kan (skicka bilder om det hjälper). "
+                                    "Ägaren svarar här så snart som möjligt."])[:2000],
+            "allowed_mentions": {"users": [user]}})
+        store.set_setting(key, json.dumps({"thread": thread_id, "name": name, "number": number,
+                                           "since": int(time.time())}, ensure_ascii=False))
+        self.notify_ticket(thread_id, name, text, store, new=True, number=number)
+        log.info("Discord: öppnade en support-ticket")
+
+    def notify_ticket(self, thread: str, name: str, text: str, store: "Store", new: bool, number: int = 0) -> None:
+        """Besked till ägarens ansökningschatt i Telegram med en länk direkt till ticketen."""
+        tg = self.telegram_helper()
+        if not tg or not tg.owner(store):
+            return
+        link = self.thread_link(thread)
+        lines = [(f"<b>🎫 Ny support-ticket #{number}</b> från " if new else "<b>🎫 Nytt i ticketen</b> från ")
+                 + escape(name, quote=False)]
+        if text:
+            lines.append(f"💬 {escape(text[:300], quote=False)}")
+        if link:
+            lines.append(f'<a href="{escape(link)}">Öppna i Discord</a>')
+        tg.to_applications(store, "sendMessage", {"text": "\n".join(lines), "parse_mode": "HTML",
+                                                  "link_preview_options": {"is_disabled": True}})
 
     def card_link(self, store: "Store", user: str, discount: bool = False) -> str:
         """Kortbetalning via Stripe för den här personen (tom text utan Stripe)."""
@@ -4686,6 +4777,8 @@ class DiscordListener:
                     if time.time() - int(state.get("since") or 0) > self.PURCHASE_DAYS * 86400:
                         state["status"] = "gammal"
                     else:
+                        if not state.get("owner_added"):  # äldre trådar: ägaren lades inte till förr
+                            state["owner_added"] = self.add_owner(thread, store)
                         self.read_purchase_thread(user, state, store)
                 else:
                     continue
@@ -4763,6 +4856,8 @@ class DiscordListener:
         caption = "\n".join([f"<b>💸 VIP-köp från Discord:</b> {escape(name, quote=False)}"]
                             + expected_payment(self.cfg, state.get("discount"), bool(state.get("badcode")))
                             + ([f"💬 {escape(text[:200], quote=False)}"] if text.strip() else [])
+                            + ([f'🧵 <a href="{escape(link)}">Öppna köptråden i Discord</a>']
+                               if (link := self.thread_link(state.get("thread"))) else [])
                             + ["Godkänn? Köparen får då en inbjudan till gruppen i Discord."])
         buttons = {"inline_keyboard": [[{"text": "✅ Godkänn", "callback_data": f"dpay:ok:{user}"},
                                         {"text": "❌ Neka", "callback_data": f"dpay:no:{user}"}]]}
@@ -4980,6 +5075,9 @@ class DiscordListener:
             return
         if role == "köp-vip":
             self.buy_vip(message, channel, store)
+            return
+        if role == "support":
+            self.open_ticket(message, channel, store)
             return
         if role == "bjud-in":
             now = time.monotonic()
