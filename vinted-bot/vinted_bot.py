@@ -1012,6 +1012,32 @@ def discord_role(token: str, guild: str, name: str = DISCORD_VIP_ROLE, api=None)
 
 
 GIFT_CODE = re.compile(r"\bGRATIS-[A-Z0-9]{6}\b", re.I)
+REFERRAL_CODE = re.compile(r"\bVIP50-[A-Z0-9]{6}\b", re.I)
+# Ser ut som ett försök med rabattkod ("VIP50", "VIP50-ABC", "rabattkod", "har kod") men är ingen giltig kod.
+CODE_ATTEMPT = re.compile(r"(vip\s*-?\s*50|rabatt|\bkod(en)?\b|\bcode\b|\bdiscount\b|halva\s+priset|\b75\s*(kr|:-))", re.I)
+
+
+def vip_price(cfg: dict) -> int:
+    return int(cfg.get("stripe_price") or 150)
+
+
+def bad_code_text(cfg: dict, bold: str = "<b>", end: str = "</b>") -> str:
+    """Svaret när någon skriver en rabattkod som inte gäller (fel format, påhittad eller redan använd)."""
+    return "\n".join([
+        f"❌ {bold}Ingen giltig rabattkod{end}",
+        f"En rabattkod ser ut så här: {bold}VIP50-K7Q2MX{end} – du får en när du bjudit in 5 personer till Discord. "
+        "Varje kod fungerar bara en gång.",
+        f"Utan giltig kod kostar VIP {bold}{vip_price(cfg)} kr{end}. Betala hela summan och skicka en skärmdump här.",
+    ])
+
+
+def expected_payment(cfg: dict, discount: str | None, tried_code: bool = False) -> list[str]:
+    """Raden till ägaren med beloppet köparen ska ha betalat – så att 75 kr utan kod syns direkt."""
+    full = vip_price(cfg)
+    if discount:
+        return [f"💰 Ska ha betalat: <b>{round(full / 2)} kr</b> (rabattkod {discount})"]
+    return [f"💰 Ska ha betalat: <b>{full} kr</b> – ingen giltig rabattkod"] + (
+        ["⚠️ Skrev en rabattkod som <b>inte gäller</b> – kolla att hela summan är betald"] if tried_code else [])
 
 
 def prize_text(cfg: dict) -> str:
@@ -3715,14 +3741,20 @@ class LegitListener:
             if gift:
                 self.send_html(chat, "Den giveaway-koden finns inte eller är redan använd av någon annan.")
                 return True
-            code = re.search(r"\bVIP50-[A-Z0-9]{6}\b", str(msg.get("text") or msg.get("caption") or ""), re.I)
+            said = str(msg.get("text") or msg.get("caption") or "")
+            code = REFERRAL_CODE.search(said)
             if code and store.redeem_referral_code(code.group(0), user_id):
                 store.set_setting(f"join:discount:{user_id}", code.group(0).upper())
                 self.send_html(chat, "\n".join(["<b>🎟️ Rabattkoden gäller!</b>",
-                                                "Du betalar <b>halva priset</b> för VIP. Betala halva summan och skicka "
-                                                "en skärmdump på betalningen här."] + self.card_line(store, user_id, True)))
-            elif code:
-                self.send_html(chat, "Den rabattkoden finns inte eller är redan använd av någon annan.")
+                                                f"Du betalar <b>halva priset</b> för VIP: <b>{round(vip_price(self.cfg) / 2)} kr</b>. "
+                                                "Betala och skicka en skärmdump på betalningen här."]
+                                               + self.card_line(store, user_id, True)))
+            elif store.get_setting(f"join:discount:{user_id}") and (code or CODE_ATTEMPT.search(said)):
+                self.send_html(chat, "🎟️ Din rabattkod är redan registrerad – betala halva priset och skicka en "
+                                     "skärmdump här.")
+            elif code or CODE_ATTEMPT.search(said):
+                store.set_setting(f"join:badcode:{user_id}", "1")
+                self.send_html(chat, bad_code_text(self.cfg))
             else:
                 self.send_html(chat, "\n".join(["<b>📸 Skärmdump på betalningen</b>"] + self.pay_steps(store)
                                                 + self.card_line(store, user_id,
@@ -3730,11 +3762,14 @@ class LegitListener:
             return True
         owner = self.owner(store)
         user = msg.get("from") or {}
-        discount = store.get_setting(f"join:discount:{user_id}")
         said = str(msg.get("caption") or "")
+        if (code := REFERRAL_CODE.search(said)) and store.redeem_referral_code(code.group(0), user_id):
+            store.set_setting(f"join:discount:{user_id}", code.group(0).upper())  # koden skrevs på skärmdumpen
+        discount = store.get_setting(f"join:discount:{user_id}")
+        tried = not discount and bool(store.get_setting(f"join:badcode:{user_id}") or code or CODE_ATTEMPT.search(said))
         wants_trial = bool(re.search(r"prov", said, re.I))
         caption = "\n".join([f"<b>💸 Betalning från</b> {self.mention(user_id, name, str(user.get('username') or ''))}"]
-                            + ([f"🎟️ Rabattkod {discount}: <b>halva priset</b> (bjöd in 5 till Discord)"] if discount else [])
+                            + expected_payment(self.cfg, discount, tried)
                             + ([f"🧪 Vill ha <b>provvecka</b>"] if wants_trial else [])
                             + (["⚠️ Har haft provvecka förut"] if store.had_trial(user_id) else [])
                             + ([f"💬 {escape(said[:200], quote=False)}"] if said and not wants_trial else [])
@@ -3745,7 +3780,8 @@ class LegitListener:
             log.warning("Ansökan: kunde inte skicka skärmdumpen till ägaren")
             self.send_html(chat, "Något gick fel när skärmdumpen skulle skickas – försök igen om en stund.")
             return True
-        self.send_html(chat, "<b>✅ Tack!</b>\nSkärmdumpen är skickad. Du får ett meddelande här när du är insläppt.")
+        self.send_html(chat, "<b>✅ Tack!</b>\nSkärmdumpen är skickad. Du får ett meddelande här när du är insläppt."
+                       + ("\n\n" + bad_code_text(self.cfg) if tried and (code or CODE_ATTEMPT.search(said)) else ""))
         return True
 
     def redeem_prize(self, chat: str, user_id: int, group: str, name: str, code: str, store: "Store",
@@ -4685,20 +4721,30 @@ class DiscordListener:
             text = str(message.get("content") or "")
             images = [a for a in message.get("attachments") or []
                       if str(a.get("content_type") or "").startswith(("image/", "application/pdf"))]
-            code = re.search(r"\bVIP50-[A-Z0-9]{6}\b", text, re.I)
+            code = REFERRAL_CODE.search(text)
+            if images and code and not state.get("discount") and store.redeem_referral_code(code.group(0), -int(user)):
+                state["discount"] = code.group(0).upper()  # koden skrevs tillsammans med skärmdumpen
+            elif not state.get("discount") and (code or CODE_ATTEMPT.search(text)):
+                state["badcode"] = True
             if images:
                 if self.forward_payment(user, state, images[0], text, store):
                     state["status"] = "väntar"
                     reply = "✅ Tack! Skärmdumpen är skickad till ägaren. Du får svar här när den är kollad."
+                    if not state.get("discount") and (code or CODE_ATTEMPT.search(text)):
+                        reply += "\n\n" + bad_code_text(self.cfg, "**", "**")
                 else:
                     reply = "Något gick fel när skärmdumpen skulle skickas – försök igen om en stund."
+            elif state.get("discount") and (code or CODE_ATTEMPT.search(text)):
+                reply = "🎟️ Din rabattkod är redan registrerad – betala halva priset och skicka skärmdumpen här."
             elif code and store.redeem_referral_code(code.group(0), -int(user)):
                 state["discount"] = code.group(0).upper()
-                reply = "🎟️ Rabattkoden gäller – du betalar **halva priset**. Betala och skicka skärmdumpen här."
+                state.pop("badcode", None)
+                reply = (f"🎟️ Rabattkoden gäller – du betalar **halva priset: {round(vip_price(self.cfg) / 2)} kr**. "
+                         "Betala och skicka skärmdumpen här.")
                 if card := self.card_link(store, user, discount=True):
                     reply += "\n" + card
-            elif code:
-                reply = "Den rabattkoden finns inte eller är redan använd av någon annan."
+            elif code or CODE_ATTEMPT.search(text):
+                reply = bad_code_text(self.cfg, "**", "**")
             elif state.get("status") == "väntar":
                 continue  # skärmdumpen är redan skickad – vanligt snack
             else:
@@ -4715,8 +4761,7 @@ class DiscordListener:
             return False
         name = str(state.get("name") or "Någon")
         caption = "\n".join([f"<b>💸 VIP-köp från Discord:</b> {escape(name, quote=False)}"]
-                            + ([f"🎟️ Rabattkod {state['discount']}: <b>halva priset</b> (bjöd in 5 till Discord)"]
-                               if state.get("discount") else [])
+                            + expected_payment(self.cfg, state.get("discount"), bool(state.get("badcode")))
                             + ([f"💬 {escape(text[:200], quote=False)}"] if text.strip() else [])
                             + ["Godkänn? Köparen får då en inbjudan till gruppen i Discord."])
         buttons = {"inline_keyboard": [[{"text": "✅ Godkänn", "callback_data": f"dpay:ok:{user}"},

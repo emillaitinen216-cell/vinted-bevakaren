@@ -3301,11 +3301,44 @@ class JoinRequestTests(unittest.TestCase):
         self.private(3, 7, photo=[{"file_id": "x"}])
         method, copy = self.sent[-2]
         self.assertEqual(method, "copyMessage")
-        self.assertIn(f"Rabattkod {code}: <b>halva priset</b>", copy["caption"])
+        self.assertIn(f"Ska ha betalat: <b>75 kr</b> (rabattkod {code})", copy["caption"])
         self.private(4, 8, "hej")                                           # ingen ansökan: inget svar
         self.request(5, user=9)
         self.private(6, 9, code)                                            # redan använd av någon annan
-        self.assertIn("redan använd", self.sent[-1][1]["text"])
+        self.assertIn("Ingen giltig rabattkod", self.sent[-1][1]["text"])
+        self.assertIn("150 kr", self.sent[-1][1]["text"])
+
+    def test_invalid_discount_code_gets_an_error_and_the_owner_is_warned(self):
+        self.request()
+        for i, text in enumerate(["VIP50", "rabattkod VIP50-ABC", "jag har en kod"], start=2):
+            self.sent.clear()
+            self.private(i, 7, text)
+            self.assertIn("Ingen giltig rabattkod", self.sent[-1][1]["text"])
+            self.assertIn("VIP50-K7Q2MX", self.sent[-1][1]["text"])
+        self.assertIsNone(self.store.get_setting("join:discount:7"))
+        self.sent.clear()
+        self.private(9, 7, photo=[{"file_id": "x"}], caption="swishade 75 kr")  # betalat halva utan kod
+        method, copy = self.sent[-2]
+        self.assertIn("Ska ha betalat: <b>150 kr</b> – ingen giltig rabattkod", copy["caption"])
+        self.assertIn("inte gäller", copy["caption"])
+        self.assertIn("Ingen giltig rabattkod", self.sent[-1][1]["text"])     # köparen får också veta
+
+    def test_screenshot_without_code_shows_full_price_to_the_owner(self):
+        self.request()
+        self.sent.clear()
+        self.private(2, 7, photo=[{"file_id": "x"}])
+        method, copy = self.sent[-2]
+        self.assertIn("Ska ha betalat: <b>150 kr</b>", copy["caption"])
+        self.assertNotIn("inte gäller", copy["caption"])
+        self.assertNotIn("rabattkod", self.sent[-1][1]["text"].lower())
+
+    def test_code_written_on_the_screenshot_counts(self):
+        code = self.store.add_referral_code("discord-7")
+        self.request()
+        self.sent.clear()
+        self.private(2, 7, photo=[{"file_id": "x"}], caption=f"kod {code}")
+        method, copy = self.sent[-2]
+        self.assertIn(f"Ska ha betalat: <b>75 kr</b> (rabattkod {code})", copy["caption"])
 
     def test_applications_go_to_their_own_chat(self):
         admin = {"update_id": 1, "message": {"message_id": 1, "date": 100, "text": "/ansokningar",
@@ -4040,6 +4073,7 @@ class DiscordSetupTests(unittest.TestCase):
         listener.poll(store)
         (method, payload), = sent
         self.assertEqual((method, payload["photo"]), ("sendPhoto", "https://cdn.example/kvitto.png"))
+        self.assertIn("Ska ha betalat: <b>150 kr</b>", payload["caption"])
         self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "dpay:ok:7")
         self.assertEqual(json.loads(store.get_setting("dpay:user:7"))["status"], "väntar")
         # Ägaren godkänner i Telegram → inbjudan som fungerar en gång → svaret i tråden
@@ -4064,6 +4098,37 @@ class DiscordSetupTests(unittest.TestCase):
         answer = [p["content"] for m, path, p in calls if m == "POST" and path == f"/channels/{tid}/messages"][-1]
         self.assertIn("https://t.me/+engang", answer)
         self.assertEqual(json.loads(store.get_setting("dpay:user:7"))["status"], "godkänd")
+
+    def test_invalid_discount_code_in_discord_purchase_thread(self):
+        store, listener, inbox, calls = self.discord_listener([{"id": "57", "type": 0, "name": "köp-vip"}])
+        listener.poll(store)
+        inbox["57"] = [[{"id": "101", "content": "köp", "author": {"id": "7", "username": "kalle"}}]]
+        listener.poll(store)
+        tid = next(path for m, path, p in calls if m == "POST" and path.endswith("/messages")
+                   and path != "/channels/57/messages").split("/")[2]
+        sent = []
+
+        class FakeTelegram:
+            def owner(self, store):
+                return "1"
+
+            def to_applications(self, store, method, payload):
+                sent.append((method, payload))
+                return True
+        listener.telegram = FakeTelegram()
+        inbox[tid] = [[{"id": "200", "content": "VIP50-FEL", "author": {"id": "7"}}]]
+        listener.next_threads = 0
+        listener.poll(store)
+        replies = [p["content"] for m, path, p in calls if m == "POST" and path == f"/channels/{tid}/messages"]
+        self.assertIn("Ingen giltig rabattkod", replies[-1])
+        self.assertIn("**150 kr**", replies[-1])
+        inbox[tid] = [[{"id": "201", "content": "betalade 75", "author": {"id": "7"},
+                        "attachments": [{"url": "https://cdn.example/kvitto.png", "content_type": "image/png"}]}]]
+        listener.next_threads = 0
+        listener.poll(store)
+        (method, payload), = sent
+        self.assertIn("Ska ha betalat: <b>150 kr</b> – ingen giltig rabattkod", payload["caption"])
+        self.assertIn("inte gäller", payload["caption"])
 
     def test_warns_once_when_message_content_is_missing(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "55", "type": 0, "name": "prischeck"}])
