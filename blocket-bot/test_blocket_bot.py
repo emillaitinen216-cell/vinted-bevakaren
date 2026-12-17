@@ -110,6 +110,21 @@ class ParseTests(unittest.TestCase):
         self.assertEqual((l.price, l.memory, l.shipping, l.ts), (7000, "128 GB", True, 1_700_000_000))
         self.assertIsNone(bb.parse_search("<html>ingen data</html>"))
 
+    def test_parse_search_fallbacks(self):
+        card = ('<article class="sf-search-ad"><a href="https://www.blocket.se/recommerce/forsale/item/{id}"></a>'
+                '<img src="https://img.example/{id}.jpg"><span>7&nbsp;000&nbsp;kr</span><h2>iPhone 15 Pro</h2>'
+                '<span class="mr-8"> 128 GB</span><span class="whitespace-nowrap truncate mr-8">Stad</span>{extra}</article>')
+        page = card.format(id=1, extra="") + card.format(id=2, extra="<w-badge>Betald placering</w-badge>")
+        listings, last = bb.parse_search(page)
+        self.assertEqual(last, 1)
+        self.assertEqual([(l.id, l.price, l.memory, l.location) for l in listings], [(1, 7000, "128 GB", "Stad")])
+        ld = {"mainEntity": {"itemListElement": [{"item": {
+            "name": "iPhone 15 Pro 128 GB", "url": "https://www.blocket.se/recommerce/forsale/item/3",
+            "offers": {"price": "6500"}}}]}}
+        listings, _ = bb.parse_search(f'<script type="application/ld+json">{json.dumps(ld)}</script>')
+        self.assertEqual([(l.id, l.price) for l in listings], [(3, 6500)])
+        self.assertIn("'Just a moment'", bb.page_hint("<html><title>Just a moment</title></html>"))
+
     def test_parse_item(self):
         info = bb.parse_item(item_page("Rad ett<br>rad &amp; två", "Gott skick"))
         self.assertEqual(info.description, "Rad ett\nrad & två")

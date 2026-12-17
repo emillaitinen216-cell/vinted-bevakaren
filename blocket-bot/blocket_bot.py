@@ -275,17 +275,29 @@ def search_url(search: dict, page: int = 1) -> str:
 
 
 def _state(page: str) -> dict | None:
-    m = re.search(r'<script type="application/json" data-react-query-state="">(.*?)</script>', page, re.S)
+    """Sökresultatet som sidan själv använder (base64-JSON i en script-tagg)."""
+    m = re.search(r'<script[^>]*data-react-query-state[^>]*>(.*?)</script>', page, re.S)
     if not m:
         return None
-    try:
-        return json.loads(base64.b64decode(m.group(1)))
-    except (ValueError, TypeError):
-        return None
+    raw = m.group(1).strip()
+    for decode in (lambda r: base64.b64decode(r + "=" * (-len(r) % 4)), lambda r: r):
+        try:
+            data = json.loads(decode(raw))
+        except (ValueError, TypeError):
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
 
 
-def parse_search(page: str) -> tuple[list[Listing], int] | None:
-    """Annonserna på en söksida och sista sidans nummer. None om sidan inte gick att läsa."""
+def page_hint(page: str) -> str:
+    """Kort beskrivning av en sida som inte gick att läsa – sidans titel och storlek, inget om annonserna."""
+    m = re.search(r"<title[^>]*>(.*?)</title>", page or "", re.S | re.I)
+    title = re.sub(r"\s+", " ", htmllib.unescape(m.group(1))).strip()[:60] if m else "ingen titel"
+    return f"{len(page or '')} tecken, titel: {title!r}"
+
+
+def _from_state(page: str) -> tuple[list[Listing], int] | None:
     state = _state(page)
     if not state:
         return None
@@ -316,6 +328,66 @@ def parse_search(page: str) -> tuple[list[Listing], int] | None:
             shipping="shipping_exists" in flags, memory=str(extras.get("memory_size") or "")))
     last = int((((data.get("metadata") or {}).get("paging") or {}).get("last")) or 1)
     return out, last
+
+
+def _price(text: str) -> float:
+    m = re.search(r"([\d\s\u00a0\u202f]+)\s*kr", htmllib.unescape(text))
+    return float(re.sub(r"\D", "", m.group(1)) or 0) if m else 0.0
+
+
+def _from_cards(page: str) -> list[Listing]:
+    """Annonskorten i själva HTML-koden (om sidans JSON saknas)."""
+    out = []
+    for card in re.findall(r"<article\b.*?</article>", page, re.S):
+        m = re.search(r'href="([^"]*/recommerce/forsale/item/(\d+))"', card)
+        title = re.search(r"<h2[^>]*>(.*?)</h2>", card, re.S)
+        if not m or not title or "Betald placering" in card:     # annonsplatser som butiker köpt
+            continue
+        spans = [htmllib.unescape(re.sub(r"<[^>]+>", "", x)).strip() for x in re.findall(r"<span[^>]*>(.*?)</span>", card, re.S)]
+        price = next((_price(x) for x in spans if re.fullmatch(r"[\d\s\u00a0\u202f]+kr", x)), 0.0)
+        if price <= 0:
+            continue
+        memory = next((x for x in spans if re.fullmatch(r"\d+\s*(GB|TB)", x)), "")
+        img = re.search(r'<img[^>]*src="([^"]+)"', card)
+        loc = re.search(r'<span class="[^"]*truncate[^"]*">([^<]+)</span>', card)
+        out.append(Listing(id=int(m.group(2)), title=htmllib.unescape(re.sub(r"<[^>]+>", "", title.group(1))).strip(),
+                           price=price, url=m.group(1), image=img.group(1) if img else "",
+                           location=htmllib.unescape(loc.group(1)).strip() if loc else "", memory=memory))
+    return out
+
+
+def _from_ld(page: str) -> list[Listing]:
+    """Annonserna ur sidans strukturerade data för sökmotorer (sista utvägen)."""
+    out = []
+    for raw in re.findall(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', page, re.S):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        items = ((data.get("mainEntity") or {}).get("itemListElement") or []) if isinstance(data, dict) else []
+        for el in items:
+            item = (el or {}).get("item") or {}
+            m = re.search(r"/item/(\d+)", str(item.get("url") or ""))
+            try:
+                price = float(((item.get("offers") or {}).get("price")) or 0)
+            except (TypeError, ValueError):
+                price = 0
+            if m and price > 0:
+                out.append(Listing(id=int(m.group(1)), title=str(item.get("name") or ""), price=price,
+                                   url=str(item["url"]), image=str(item.get("image") or "")))
+    return out
+
+
+def parse_search(page: str) -> tuple[list[Listing], int] | None:
+    """Annonserna på en söksida och sista sidans nummer. None om sidan inte gick att läsa."""
+    found = _from_state(page)
+    if found is not None:
+        return found
+    for parse in (_from_cards, _from_ld):
+        listings = parse(page)
+        if listings:
+            return listings, (99 if len(listings) >= 40 else 1)    # sista sidan okänd: fortsätt så länge sidorna är fulla
+    return None
 
 
 def parse_item(page: str) -> ItemPage:
@@ -362,7 +434,7 @@ class Blocket:
             raise OSError(f"Blocket svarade {status}")
         parsed = parse_search(body)
         if parsed is None:
-            raise OSError("kunde inte läsa sökresultatet")
+            raise OSError(f"kunde inte läsa sökresultatet (svar {status}, {page_hint(body)})")
         return parsed
 
     def item(self, item_id: int) -> ItemPage:
@@ -1252,21 +1324,27 @@ class Bot:
     # ---- inköpssajter ----
     def refresh_buyback(self) -> None:
         now = self.clock()
-        if now - float(self.store.get("buyback:checked") or 0) < float(self.cfg["buyback_every_hours"]) * 3600:
+        if now - float(self.store.get("buyback:last") or 0) < float(self.cfg["buyback_every_hours"]) * 3600:
             return
-        self.store.set("buyback:checked", int(now))
+        failed = False
         for site in self.cfg.get("buyback_sites") or []:
             try:
                 status, body = self.fetch(site["url"])
                 prices = parse_buyback(body) if status == 200 else {}
             except Exception as e:
                 log.warning("Inköpspriser: %s gick inte att läsa (%s)", site["name"], type(e).__name__)
+                failed = True
                 continue
+            failed = failed or not prices
             if prices:
                 self.store.set_buyback(site["name"], prices, site.get("link") or site["url"], now)
                 log.info("Inköpspriser: %d modeller från %s", len(prices), site["name"])
             else:
-                log.warning("Inköpspriser: hittade inga priser hos %s (svar %s)", site["name"], status)
+                log.warning("Inköpspriser: hittade inga priser hos %s (svar %s, %s, %d × prisuppskattning)",
+                            site["name"], status, page_hint(body), body.lower().count("prisuppskattning"))
+        # Gick någon sajt inte att läsa: försök igen om två timmar i stället för i morgon.
+        every = float(self.cfg["buyback_every_hours"]) * 3600
+        self.store.set("buyback:last", int(now - every + 2 * 3600) if failed else int(now))
 
     def buyback(self, key: str, family: str) -> list[tuple[str, float, str]]:
         model = re.sub(r"\s+\d+\s*(GB|TB)$", "", key)
