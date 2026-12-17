@@ -3744,6 +3744,24 @@ class DiscordSetupTests(unittest.TestCase):
                                       client=CatalogClient(items or []))
         return store, listener, inbox, calls
 
+    def test_members_cannot_create_threads(self):
+        import discord_setup
+        calls = []
+        roles = [{"id": "9", "name": "@everyone", "permissions": str((1 << 10) | (1 << 35) | (1 << 36) | (1 << 38))},
+                 {"id": "10", "name": "✅ Medlem", "permissions": str((1 << 35) | (1 << 11))},
+                 {"id": "11", "name": "Admin", "permissions": str((1 << 3) | (1 << 35))},
+                 {"id": "12", "name": "Boten", "managed": True, "permissions": str(1 << 35)},
+                 {"id": "13", "name": "💎 VIP", "permissions": "0"}]
+
+        def api(token, method, path, payload=None, timeout=20):
+            calls.append((method, path, payload))
+            return roles if method == "GET" else {}
+        changed = discord_setup.no_member_threads("tok", "9", api)
+        self.assertEqual(changed, ["@everyone", "✅ Medlem"])
+        patches = {path: int(p["permissions"]) for m, path, p in calls if m == "PATCH"}
+        self.assertEqual(patches["/guilds/9/roles/9"], (1 << 10) | (1 << 38))   # kan fortfarande skriva i trådar
+        self.assertEqual(patches["/guilds/9/roles/10"], 1 << 11)
+
     def test_roles_are_created_ordered_below_the_bot_and_owner_gets_crown(self):
         import discord_setup
         calls, made = [], []

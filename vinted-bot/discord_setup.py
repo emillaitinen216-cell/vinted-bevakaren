@@ -23,6 +23,8 @@ SEND = 1 << 11                     # skicka meddelanden
 HISTORY = 1 << 16                  # läsa äldre meddelanden
 THREADS = (1 << 35) | (1 << 38)    # skapa trådar och skriva i dem
 READ_ONLY = SEND | THREADS
+CREATE_THREADS = (1 << 35) | (1 << 36)  # skapa offentliga och privata trådar
+ADMIN = 1 << 3
 CONNECT = 1 << 20                  # gå in i en röstkanal
 VIP_ROLE = vb.DISCORD_VIP_ROLE
 KICK, MANAGE_MESSAGES, MODERATE = 1 << 1, 1 << 13, 1 << 40
@@ -413,8 +415,24 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
         refresh_guide(token, channels, api)
         if lock:
             lock_server(token, guild_id, channels["guide"], api)
+    no_member_threads(token, guild_id, api)
     automod(token, guild_id, api)
     return created
+
+
+def no_member_threads(token: str, guild_id: str, api) -> list[str]:
+    """Ingen utom administratörer får skapa egna trådar – trådarna i #köp-vip och #support skapar boten,
+    och där kan köparen ändå skriva. (Rollen ✅ Medlem fick Discords standardrättigheter, som tillåter trådar.)"""
+    changed = []
+    for role in api(token, "GET", f"/guilds/{guild_id}/roles") or []:
+        perms = int(role.get("permissions") or 0)
+        if role.get("managed") or perms & ADMIN or not perms & CREATE_THREADS:
+            continue  # botar, administratörer och roller som redan saknar rätten
+        api(token, "PATCH", f"/guilds/{guild_id}/roles/{role['id']}", {"permissions": str(perms & ~CREATE_THREADS)})
+        changed.append(str(role.get("name")))
+    if changed:
+        print(f"Tog bort rätten att skapa trådar för: {', '.join(changed)}.")
+    return changed
 
 
 def refresh_guide(token: str, channels: dict[str, str], api) -> None:
@@ -455,7 +473,7 @@ def lock_server(token: str, guild_id: str, guide: str, api) -> bool:
     if member_role is None:
         member_role = api(token, "POST", f"/guilds/{guild_id}/roles", {
             "name": vb.DISCORD_MEMBER_ROLE, "color": 0, "hoist": False, "mentionable": False,
-            "permissions": str(perms | VIEW)})
+            "permissions": str((perms | VIEW) & ~CREATE_THREADS)})
         print(f"Skapade rollen {vb.DISCORD_MEMBER_ROLE}.")
     role = str(member_role["id"])
     members, after = [], "0"
