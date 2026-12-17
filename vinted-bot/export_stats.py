@@ -64,8 +64,28 @@ def main(path: str) -> dict:
         "medlemskap": dict(rows("SELECT plan, COUNT(*) FROM memberships GROUP BY plan")),
         "discord_kopplade": (rows("SELECT COUNT(*) FROM discord_links WHERE discord_user IS NOT NULL") or [(0,)])[0][0],
     }
+    # Vem som betalat och om de hade rabattkod (VIP50-…) – för att stämma av betalningarna.
+    discounts = dict(rows("SELECT substr(key, 15), value FROM settings WHERE key LIKE 'join:discount:%' AND value != ''"))
+    payments = {
+        "telegram_ansökningar": [
+            {"tid": ts, "namn": name, "status": status, "rabattkod": discounts.get(str(user)) or None,
+             "plan": (rows("SELECT plan FROM memberships WHERE user_id = ?", (user,)) or [(None,)])[0][0]}
+            for user, name, ts, status in rows("SELECT user_id, name, ts, status FROM join_requests "
+                                               "ORDER BY ts DESC LIMIT 40")],
+        "discord_köp": sorted(
+            ({"tid": s.get("since"), "namn": s.get("name"), "status": s.get("status"),
+              "rabattkod": s.get("discount") or None}
+             for s in (json.loads(v or "{}") for _, v in rows("SELECT key, value FROM settings "
+                                                              "WHERE key LIKE 'dpay:user:%'"))),
+            key=lambda p: p["tid"] or 0, reverse=True),
+        "använda_rabattkoder": [{"kod": code, "använd": used_at, "via": "discord" if (used_by or 0) < 0 else "telegram"}
+                                for code, used_by, used_at in rows("SELECT code, used_by, used_at FROM referral_codes "
+                                                                   "WHERE used_by IS NOT NULL ORDER BY used_at DESC")],
+        "kort_stripe": dict(rows("SELECT plan, COUNT(*) FROM memberships WHERE plan = 'stripe' GROUP BY plan")),
+    }
     return {
         "ansökningar": applications,
+        "betalningar": payments,
         "dagar_med_data": round((now - oldest) / DAY, 1),
         "totalt": summarize([(d[3], d[5], d[6]) for d in settled]),
         "sökningar": {k: summarize(v) for k, v in sorted(by_search.items())},
