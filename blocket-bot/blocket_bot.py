@@ -468,6 +468,11 @@ def parse_buyback(page: str) -> dict[str, float]:
             price = float(re.sub(r"\D", "", m.group(1)) or 0)
             if price >= 300:     # "upp till 100 kr" = köper inte egentligen
                 prices[name] = max(price, prices.get(name, 0))
+    if not prices:   # Swappie skickar priserna som data i sidan ("model" … "examplePrice": {"amount": N})
+        for name, amount in re.findall(r'"model":"([^"]{2,50})"[^{}]{0,800}?"examplePrice":\{[^{}]*?"amount":(\d+)', page):
+            name = name.encode().decode("unicode_escape") if "\\u" in name else name
+            if float(amount) >= 300:
+                prices[name] = max(float(amount), prices.get(name, 0))
     return prices
 
 
@@ -628,9 +633,10 @@ class Store:
 # --------------------------------------------------------------------------
 
 class TelegramError(Exception):
-    def __init__(self, code, description: str):
+    def __init__(self, code, description: str, parameters: dict | None = None):
         super().__init__(f"{code}: {description}")
         self.code, self.description = code, str(description)
+        self.parameters = parameters or {}
 
 
 def telegram_api(token: str, method: str, params: dict | None = None, timeout: float = 40):
@@ -648,16 +654,26 @@ def telegram_api(token: str, method: str, params: dict | None = None, timeout: f
     except OSError as e:  # inte URL:en i felet – där står token
         raise TelegramError(None, f"kunde inte nå Telegram ({type(e).__name__})") from None
     if not data.get("ok"):
-        raise TelegramError(data.get("error_code"), data.get("description", ""))
+        raise TelegramError(data.get("error_code"), data.get("description", ""), data.get("parameters"))
     return data.get("result")
 
 
 class Telegram:
     def __init__(self, token: str, api=None):
         self.token, self.api = token, api or telegram_api
+        self.on_migrate = None     # anropas när en grupp blivit supergrupp (nytt chatt-id)
 
     def __call__(self, method: str, **params):
-        return self.api(self.token, method, {k: v for k, v in params.items() if v is not None})
+        params = {k: v for k, v in params.items() if v is not None}
+        try:
+            return self.api(self.token, method, params)
+        except TelegramError as e:
+            new = e.parameters.get("migrate_to_chat_id")
+            if not new or "chat_id" not in params:
+                raise
+            if self.on_migrate:
+                self.on_migrate(params["chat_id"], new)
+            return self.api(self.token, method, {**params, "chat_id": new})
 
 
 # --------------------------------------------------------------------------
@@ -904,6 +920,8 @@ class Bot:
         self.next_stripe = 0.0
         self.posted = 0
         self.blocket.between = self.listen
+        if tg:
+            tg.on_migrate = self.migrate
 
     # ---- Telegram-läget ----
     @property
@@ -927,7 +945,7 @@ class Bot:
 
     def topic(self, name: str) -> int | None:
         """Ämnets id i gruppen – skapas första gången. None = gruppen har inga ämnen."""
-        if not name or self.store.get("group_forum") == "0":
+        if not name or not self.forum():
             return None
         key = f"topic:{self.group}:{name}"
         if found := self.store.get(key):
@@ -937,19 +955,47 @@ class Bot:
         except TelegramError as e:
             if "not a forum" in e.description.lower() or "topics" in e.description.lower():
                 self.store.set("group_forum", "0")
+                self.store.set("group_forum_checked", int(self.clock()))
             log.warning("Telegram: kunde inte skapa ämnet (%s) – slå på Ämnen i gruppen", e.code)
             return None
         self.store.set(key, res["message_thread_id"])
         return int(res["message_thread_id"])
 
+    def forum(self) -> bool:
+        """Har gruppen Ämnen? Saknades de förra gången kollar boten igen var 15:e minut."""
+        if self.store.get("group_forum") != "0":
+            return True
+        now = self.clock()
+        if now - float(self.store.get("group_forum_checked") or 0) < 900:
+            return False
+        self.store.set("group_forum_checked", int(now))
+        try:
+            chat = self.tg("getChat", chat_id=self.group) or {}
+        except TelegramError:
+            return False
+        if chat.get("is_forum"):
+            self.store.set("group_forum", "1")
+            log.info("Telegram: gruppen har nu Ämnen – fynden sorteras i ämnen")
+            return True
+        return False
+
+    def migrate(self, old, new) -> None:
+        if str(old) == self.group:
+            self.store.set("group", new)
+            self.store.set("group_forum", "")
+            log.info("Telegram: gruppen blev en supergrupp – fortsätter där")
+
     def setup_group(self) -> None:
-        """Skriver "📖 Start här" en gång i den nya gruppen."""
-        if not self.group or self.store.get(f"start_written:{self.group}"):
+        """Skriver "📖 Start här" en gång i den nya gruppen (igen i ett eget ämne om gruppen fått Ämnen)."""
+        written = self.store.get(f"start_written:{self.group}") if self.group else "1"
+        if written == "1" or (written and not self.forum()):
             return
         thread = self.topic("📖 Start här")
+        if written and not thread:
+            return
         res = self.send(self.group, start_text(self.cfg), message_thread_id=thread)
         if res:
-            self.store.set(f"start_written:{self.group}", "1")
+            self.store.set(f"start_written:{self.group}", "1" if thread else "general")
             try:
                 self.tg("pinChatMessage", chat_id=self.group, message_id=res["message_id"], disable_notification=True)
                 if thread:
@@ -999,6 +1045,9 @@ class Bot:
         elif "message" in u:
             msg = u["message"]
             chat = msg.get("chat") or {}
+            if msg.get("migrate_to_chat_id"):
+                self.migrate(chat.get("id"), msg["migrate_to_chat_id"])
+                return
             if chat.get("type") == "private":
                 self.on_private(msg)
             elif str(chat.get("id")) and (msg.get("text") or "").split("@")[0].strip() == "/start" \

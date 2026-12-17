@@ -124,7 +124,7 @@ searches:
 buyback_sites:
   - name: Swappie
     url: https://swappie.com/se/salja/mobil/
-    families: [iphone]
+    families: [iphone, macbook]
   - name: Fix My Phone
     url: https://salja.fixmyphone.se/
     families: [iphone, galaxy, macbook]

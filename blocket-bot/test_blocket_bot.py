@@ -154,6 +154,13 @@ class BuybackTests(unittest.TestCase):
                                                       "Macbook Air 13″ M2 (2022)": 5336,
                                                       "Macbook Pro M3 (2023)": 9000})
 
+    def test_parse_embedded_data(self):
+        page = ('<script>{"devices":{"phones":[{"id":1,"model":"iPhone 15 Pro","deviceCategory":"phone",'
+                '"memoryOptions":["128GB","256GB"],"examplePrice":{"skuId":2,"currency":"kr","amount":7149}},'
+                '{"id":3,"model":"MacBook Air M2 13","examplePrice":{"amount":5100}},'
+                '{"id":4,"model":"Gammal","examplePrice":{"amount":90}}]}}</script>')
+        self.assertEqual(bb.parse_buyback(page), {"iPhone 15 Pro": 7149, "MacBook Air M2 13": 5100})
+
     def test_matching_is_exact(self):
         table = {**bb.parse_buyback(SWAPPIE_LIKE), **bb.parse_buyback(FMP_LIKE)}
         self.assertEqual(bb.buyback_for("iPhone 15 Pro", table), 7149)
@@ -223,8 +230,15 @@ class FakeTelegram:
         self.calls, self.updates, self.fail = [], [], {}
         self.next_id = 100
 
+    chat, migrate = {}, {}
+
     def __call__(self, token, method, params):
         self.calls.append((method, params))
+        if str(params.get("chat_id")) in self.migrate:
+            raise bb.TelegramError(400, "Bad Request: group chat was upgraded to a supergroup chat",
+                                   {"migrate_to_chat_id": self.migrate.pop(str(params["chat_id"]))})
+        if method == "getChat":
+            return self.chat
         if method in self.fail:
             raise bb.TelegramError(400, self.fail[method])
         if method == "getUpdates":
@@ -321,6 +335,31 @@ class BotTests(unittest.TestCase):
         self.private(OWNER, "/lank")
         self.assertEqual(self.store.get("join_link"), "https://t.me/+abc")
         self.assertTrue(self.api.sent("createChatInviteLink", creates_join_request=True))
+
+    def test_topics_turned_on_later(self):
+        self.private(OWNER, "/start")
+        self.api.fail["createForumTopic"] = "Bad Request: the chat is not a forum"
+        self.update(my_chat_member={"chat": {"id": GROUP, "type": "supergroup", "title": "G"},
+                                    "from": {"id": OWNER}, "new_chat_member": {"status": "administrator"}})
+        self.assertEqual(self.store.get(f"start_written:{GROUP}"), "general")
+        del self.api.fail["createForumTopic"]
+        self.api.chat = {"id": GROUP, "is_forum": True}
+        self.bot.setup_group()                                   # kollar inte igen direkt
+        self.assertFalse(self.api.sent("getChat"))
+        self.now += 1000
+        self.bot.setup_group()
+        self.assertTrue(self.api.sent("getChat"))
+        self.assertTrue(self.api.sent("sendMessage", chat_id=str(GROUP), message_thread_id=7))
+        self.assertEqual(self.store.get(f"start_written:{GROUP}"), "1")
+
+    def test_group_becomes_supergroup(self):
+        self.connect()
+        self.api.migrate = {str(GROUP): -1009}
+        self.bot.send(self.bot.group, "hej")
+        self.assertEqual(self.bot.group, "-1009")
+        self.assertTrue(self.api.sent("sendMessage", chat_id=-1009))
+        self.update(message={"message_id": 1, "chat": {"id": -1009, "type": "supergroup"}, "migrate_to_chat_id": -1010})
+        self.assertEqual(self.bot.group, "-1010")
 
     def test_stranger_cannot_take_over(self):
         self.connect()
