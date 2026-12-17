@@ -341,8 +341,7 @@ class BotTests(unittest.TestCase):
         self.api.fail["createForumTopic"] = "Bad Request: the chat is not a forum"
         self.update(my_chat_member={"chat": {"id": GROUP, "type": "supergroup", "title": "G"},
                                     "from": {"id": OWNER}, "new_chat_member": {"status": "administrator"}})
-        self.assertEqual(self.store.get(f"start_written:{GROUP}"), "general")
-        self.store.set(f"start_written:{GROUP}", "1")            # så sparade den äldre versionen det
+        self.assertEqual(len(self.api.sent("sendMessage", chat_id=str(GROUP))), 1)   # Start här i Allmänt
         del self.api.fail["createForumTopic"]
         self.api.chat = {"id": GROUP, "is_forum": True}
         self.bot.setup_group()                                   # kollar inte igen direkt
@@ -351,7 +350,20 @@ class BotTests(unittest.TestCase):
         self.bot.setup_group()
         self.assertTrue(self.api.sent("getChat"))
         self.assertTrue(self.api.sent("sendMessage", chat_id=str(GROUP), message_thread_id=7))
-        self.assertEqual(self.store.get(f"start_written:{GROUP}"), "1")
+        self.assertEqual([p["name"] for p in self.api.sent("createForumTopic")][-2:], ["📖 Start här", "📱 Mobiler"])
+        self.now += 1000
+        self.bot.setup_group()                                   # klart – inget mer
+        self.assertEqual(len(self.api.sent("sendMessage", chat_id=str(GROUP))), 2)
+
+    def test_not_admin_yet_tries_again(self):
+        self.private(OWNER, "/start")
+        self.api.fail["createForumTopic"] = "Bad Request: not enough rights to create a topic"
+        self.update(my_chat_member={"chat": {"id": GROUP, "type": "supergroup", "is_forum": True, "title": "G"},
+                                    "from": {"id": OWNER}, "new_chat_member": {"status": "member"}})
+        del self.api.fail["createForumTopic"]
+        self.now += 1000
+        self.bot.setup_group()
+        self.assertTrue(self.api.sent("sendMessage", chat_id=str(GROUP), message_thread_id=7))
 
     def test_group_becomes_supergroup(self):
         self.connect()

@@ -956,7 +956,7 @@ class Bot:
             if "not a forum" in e.description.lower() or "topics" in e.description.lower():
                 self.store.set("group_forum", "0")
                 self.store.set("group_forum_checked", int(self.clock()))
-            log.warning("Telegram: kunde inte skapa ämnet (%s) – slå på Ämnen i gruppen", e.code)
+            log.warning("Telegram: kunde inte skapa ämnet (%s: %s)", e.code, e.description[:80])
             return None
         self.store.set(key, res["message_thread_id"])
         return int(res["message_thread_id"])
@@ -986,24 +986,34 @@ class Bot:
             log.info("Telegram: gruppen blev en supergrupp – fortsätter där")
 
     def setup_group(self) -> None:
-        """Skriver "📖 Start här" en gång i den nya gruppen (igen i ett eget ämne om gruppen fått Ämnen)."""
-        written = self.store.get(f"start_written:{self.group}") if self.group else "1"
-        if written == "1" and self.store.get("group_forum") == "0":
-            written = "general"            # skrevs innan gruppen hade Ämnen
-        if written == "1" or (written and not self.forum()):
+        """Skriver "📖 Start här" i ett eget ämne och skapar ämnena för fynden. Försöker igen var 15:e
+        minut tills det gått (t.ex. om boten inte var admin än eller gruppen saknade Ämnen)."""
+        if not self.group or self.store.get(f"topic:{self.group}:📖 Start här"):
             return
+        written = self.store.get(f"start_written:{self.group}")
+        now = self.clock()
+        if written and now - float(self.store.get("setup_tried") or 0) < 900:
+            return
+        self.store.set("setup_tried", int(now))
+        if self.store.get("group_forum") == "0":
+            self.forum()
         thread = self.topic("📖 Start här")
         if written and not thread:
             return
         res = self.send(self.group, start_text(self.cfg), message_thread_id=thread)
-        if res:
-            self.store.set(f"start_written:{self.group}", "1" if thread else "general")
-            try:
-                self.tg("pinChatMessage", chat_id=self.group, message_id=res["message_id"], disable_notification=True)
-                if thread:
-                    self.tg("closeForumTopic", chat_id=self.group, message_thread_id=thread)
-            except TelegramError:
-                pass
+        if not res:
+            return
+        self.store.set(f"start_written:{self.group}", "1")
+        try:
+            self.tg("pinChatMessage", chat_id=self.group, message_id=res["message_id"], disable_notification=True)
+            if thread:
+                self.tg("closeForumTopic", chat_id=self.group, message_thread_id=thread)
+        except TelegramError:
+            pass
+        if thread:
+            for name in dict.fromkeys(s.get("topic") for s in self.cfg["searches"] if s.get("topic")):
+                self.topic(name)
+            log.info("Telegram: ämnena i gruppen är klara")
 
     # ---- lyssna på Telegram (mellan anropen till Blocket och efter sökningen) ----
     def listen(self, seconds: float) -> None:
