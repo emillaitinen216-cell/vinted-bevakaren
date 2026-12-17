@@ -342,6 +342,7 @@ class BotTests(unittest.TestCase):
         self.update(my_chat_member={"chat": {"id": GROUP, "type": "supergroup", "title": "G"},
                                     "from": {"id": OWNER}, "new_chat_member": {"status": "administrator"}})
         self.assertEqual(self.store.get(f"start_written:{GROUP}"), "general")
+        self.store.set(f"start_written:{GROUP}", "1")            # så sparade den äldre versionen det
         del self.api.fail["createForumTopic"]
         self.api.chat = {"id": GROUP, "is_forum": True}
         self.bot.setup_group()                                   # kollar inte igen direkt

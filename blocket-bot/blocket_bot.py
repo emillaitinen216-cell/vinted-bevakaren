@@ -988,6 +988,8 @@ class Bot:
     def setup_group(self) -> None:
         """Skriver "📖 Start här" en gång i den nya gruppen (igen i ett eget ämne om gruppen fått Ämnen)."""
         written = self.store.get(f"start_written:{self.group}") if self.group else "1"
+        if written == "1" and self.store.get("group_forum") == "0":
+            written = "general"            # skrevs innan gruppen hade Ämnen
         if written == "1" or (written and not self.forum()):
             return
         thread = self.topic("📖 Start här")
