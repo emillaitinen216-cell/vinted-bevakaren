@@ -3316,6 +3316,10 @@ class LegitListener:
                     {"command": "hjalp", "description": "Hur legitcheck fungerar"}])}, timeout=10)
             except TelegramError:
                 pass
+            try:
+                self.revoke_from_config(store)
+            except Exception as e:  # får aldrig stoppa lyssnandet
+                log.warning("Kunde inte återkalla inbjudningar (%s)", type(e).__name__)
             while True:
                 left = None if until is None else until - time.monotonic() - 5
                 if left is not None and left < 1:
@@ -3467,6 +3471,12 @@ class LegitListener:
         user_id = (msg.get("from") or {}).get("id")
         if private and command in ("/lank", "/länk", "/betalinfo") and str(user_id) == self.owner(store):
             self.owner_command(command, parts[1] if len(parts) > 1 else "", chat, store)
+            return
+        if command in ("/aterkalla", "/återkalla") and str(user_id) == self.owner(store) \
+                and (private or chat not in allowed):  # inte i fyndgruppen
+            name = parts[1].strip() if len(parts) > 1 else ""
+            self.send_html(chat, "\n".join(self.revoke_purchase(name, store)) if name else
+                           "Skriv namnet på köparen från Discord, t.ex. <code>/aterkalla Molscho</code>")
             return
         if command in ("/ansokningar", "/ansökningar") and str(user_id) == self.owner(store) \
                 and (private or chat not in allowed):  # inte i fyndgruppen – där ser alla medlemmar
@@ -3926,6 +3936,50 @@ class LegitListener:
                                                    "inline_keyboard": [[{"text": label, "callback_data": "join:klar"}]]}})
         except (NotifyError, OSError):
             pass
+
+    def revoke_purchase(self, name: str, store: "Store") -> list[str]:
+        """Återkallar inbjudan till gruppen för ett VIP-köp från Discord (namnet räcker delvis). Köparen får veta
+        det i köptråden och kan betala resten och skicka en ny skärmdump där."""
+        query, lines = fold(name), []
+        group = self.group_chat(store)
+        for key, raw in store.settings_starting_with("dpay:user:"):
+            try:
+                state = json.loads(raw or "{}")
+            except ValueError:
+                continue
+            who = str(state.get("name") or "")
+            if not query or query not in fold(who):
+                continue
+            link, revoked = state.get("link"), False
+            if link and group:
+                try:
+                    self.tg("revokeChatInviteLink", {"chat_id": group, "invite_link": link})
+                    revoked = True
+                except (NotifyError, OSError) as e:
+                    log.warning("Kunde inte återkalla inbjudan (%s)", getattr(e, "status", type(e).__name__))
+            state.update(status="betalar", notify=True, revoked=True, link=None, had_link=bool(link),
+                         last_revoked=int(time.time()))
+            store.set_setting(key, json.dumps(state, ensure_ascii=False))
+            log.info("Discord-köp: återkallade en inbjudan")
+            lines.append(f"🚫 <b>{escape(who, quote=False)}</b>: " + (
+                "inbjudan är återkallad – länken fungerar inte längre." if revoked else
+                "hade ingen inbjudan än – köpet är stoppat." if not link else
+                "kunde <b>inte</b> återkalla länken (boten behöver rätten Bjuda in användare)."))
+        if not lines:
+            return [f"Hittade inget köp från Discord med namnet <b>{escape(name, quote=False)}</b>."]
+        return lines + ["", "Köparen får veta det i köptråden och kan betala resten och skicka en ny skärmdump där. "
+                            "Har hen redan gått med i gruppen: ta bort hen i Telegram (gruppens medlemmar › Ta bort)."]
+
+    def revoke_from_config(self, store: "Store") -> None:
+        """Engångsåtgärd: köpare i revoke_invites i config.yaml får sin inbjudan återkallad (en gång per namn)."""
+        for name in self.cfg.get("revoke_invites") or []:
+            done = f"revoke:done:{fold(str(name))}"
+            if store.get_setting(done):
+                continue
+            lines = self.revoke_purchase(str(name), store)
+            store.set_setting(done, str(int(time.time())))
+            if self.owner(store):
+                self.to_applications(store, "sendMessage", {"text": "\n".join(lines), "parse_mode": "HTML"})
 
     def discord_pay_decision(self, query: dict, data: str, store: "Store") -> None:
         """Ägaren godkände eller nekade en VIP-betalning från #köp-vip i Discord. Godkänd: en inbjudan till
@@ -4790,7 +4844,14 @@ class DiscordListener:
             store.set_setting(key, json.dumps(state, ensure_ascii=False))
 
     def purchase_result(self, user: str, state: dict, store: "Store") -> None:
-        if state.get("status") == "godkänd":
+        if state.get("revoked") and state.get("status") == "betalar":
+            text = "\n".join([
+                (f"🚫 <@{user}> inbjudan till Telegram-gruppen är **återkallad** – betalningen stämmer inte med priset."
+                 if state.get("had_link") else
+                 f"🚫 <@{user}> betalningen kan inte godkännas – den stämmer inte med priset."),
+                f"VIP kostar **{vip_price(self.cfg)} kr**. Halva priset gäller bara med en giltig rabattkod (VIP50-…).",
+                "Swisha resterande belopp och skicka en **skärmdump** här i tråden, så får du en ny inbjudan."])
+        elif state.get("status") == "godkänd":
             verify = self.channels.get("verifiera") or self.channel(store, "verifiera")
             text = "\n".join([
                 f"✅ <@{user}> betalningen är godkänd – välkommen som 💎 VIP!",
@@ -4855,6 +4916,8 @@ class DiscordListener:
         name = str(state.get("name") or "Någon")
         caption = "\n".join([f"<b>💸 VIP-köp från Discord:</b> {escape(name, quote=False)}"]
                             + expected_payment(self.cfg, state.get("discount"), bool(state.get("badcode")))
+                            + (["🔁 Nytt försök – du återkallade/stoppade köparens förra betalning"]
+                               if state.get("revoked") else [])
                             + ([f"💬 {escape(text[:200], quote=False)}"] if text.strip() else [])
                             + ([f'🧵 <a href="{escape(link)}">Öppna köptråden i Discord</a>']
                                if (link := self.thread_link(state.get("thread"))) else [])

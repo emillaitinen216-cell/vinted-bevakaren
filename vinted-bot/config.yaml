@@ -254,6 +254,10 @@ deal_risk: true
 # 5 %. Den hålls mellan 80 och 150 % av min_profit nedan. false = bara min_profit gäller.
 auto_tune: true
 
+# Köp från Discord vars inbjudan till gruppen ska återkallas (görs en gång per namn). Köparen får
+# veta det i köptråden och kan betala resten där. Samma sak direkt i Telegram: /aterkalla namn
+revoke_invites: ["Molscho.URX"]
+
 # --------------------------------------------------------------------------
 # Sökningar
 #
