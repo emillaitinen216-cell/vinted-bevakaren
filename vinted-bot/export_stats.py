@@ -74,7 +74,9 @@ def main(path: str) -> dict:
                                                "ORDER BY ts DESC LIMIT 40")],
         "discord_köp": sorted(
             ({"tid": s.get("since"), "namn": s.get("name"), "status": s.get("status"),
-              "rabattkod": s.get("discount") or None}
+              "rabattkod": s.get("discount") or None, "har_inbjudan": bool(s.get("link")),
+              "återkallad": bool(s.get("revoked")), "återkallad_tid": s.get("last_revoked"),
+              "hade_inbjudan_innan": s.get("had_link")}
              for s in (json.loads(v or "{}") for _, v in rows("SELECT key, value FROM settings "
                                                               "WHERE key LIKE 'dpay:user:%'"))),
             key=lambda p: p["tid"] or 0, reverse=True),
@@ -82,6 +84,11 @@ def main(path: str) -> dict:
                                 for code, used_by, used_at in rows("SELECT code, used_by, used_at FROM referral_codes "
                                                                    "WHERE used_by IS NOT NULL ORDER BY used_at DESC")],
         "kort_stripe": dict(rows("SELECT plan, COUNT(*) FROM memberships WHERE plan = 'stripe' GROUP BY plan")),
+        # Senast sedda i gruppen (gick med eller skrev senast) – för att se vem som kom in och när.
+        "senast_i_gruppen": [{"namn": name, "tid": ts} for name, ts in rows(
+            "SELECT name, ts FROM members WHERE chat_id LIKE '-%' ORDER BY ts DESC LIMIT 25")],
+        "giveaway_använda": [{"använd": used_at} for (used_at,) in rows(
+            "SELECT used_at FROM giveaway_codes WHERE used_by IS NOT NULL ORDER BY used_at DESC")],
     }
     return {
         "ansökningar": applications,
