@@ -236,6 +236,8 @@ trial_price: 49
 # alltid); dagen innan påminns vinnaren, och sedan tas hen bort om hen inte betalat.
 giveaway: true
 giveaway_days: 30
+# false = ingen ny giveaway startas: den som pågår dras som vanligt (vinnaren får sin kod), sedan är det slut.
+giveaway_new: false
 
 # Fynd-flikarna är bara för fynd: det medlemmar skriver där tas bort (admins undantagna, och
 # svar på ett fynd med /legit eller /sald). Kommandon besvaras i General i stället, och den som

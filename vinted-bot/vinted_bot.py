@@ -115,6 +115,7 @@ DEFAULTS: dict = {
     "trial_price": 49,                  # vad provveckan kostar (visas för den som ansöker)
     "giveaway": True,                   # veckans giveaway i Discord (#giveaway)
     "giveaway_days": 30,                # vinsten: så många dagars medlemskap (false = för alltid)
+    "giveaway_new": True,               # false = den pågående dras, sedan startar ingen ny
     "stripe_price": 150,                # kortbetalning via Stripe (kräver STRIPE_SECRET_KEY): kronor per period
     "stripe_interval": "month",         # month = per månad, year = per år
     "stripe_success_url": "https://telegram.org/",  # dit köparen kommer efter betalningen
@@ -4996,7 +4997,8 @@ class DiscordListener:
             lines.append(f"💰 Prova gratis prischeck i <#{mentions['prischeck']}> – skriv bara ett plagg.")
         if mentions["legit-check"]:
             lines.append(f"🔍 Osäker på om något är äkta? Klistra in Vinted-länken i <#{mentions['legit-check']}>.")
-        if store and self.cfg.get("giveaway", True) and (giveaway := self.channel(store, "giveaway")):
+        if store and self.cfg.get("giveaway", True) and (self.cfg.get("giveaway_new", True) or store.get_setting("giveaway:message")) \
+                and (giveaway := self.channel(store, "giveaway")):
             lines.append(f"🎁 Var med i veckans giveaway i <#{giveaway}> – vinn VIP!")
         self.api(self.token, "POST", f"/channels/{channel}/messages", {
             "content": "\n".join(lines), "allowed_mentions": {"users": [user]},
@@ -6009,7 +6011,7 @@ class Bot:
         message = self.store.get_setting("giveaway:message")
         if message and now.timestamp() >= float(self.store.get_setting("giveaway:ends") or 0):
             result.append(self.draw_giveaway(token, channel, message))
-        if not self.store.get_setting("giveaway:message"):
+        if not self.store.get_setting("giveaway:message") and self.cfg.get("giveaway_new", True):
             try:
                 self.start_giveaway(token, channel, now)
             except NotifyError as e:
@@ -6110,11 +6112,15 @@ class Bot:
                                + ("Kolla dina privata meddelanden från boten." if dm_ok else
                                   "Skriv till en admin för att få din kod.")
                                + f"\n{len(entrants)} var med med totalt {sum(tickets.values())} lotter. "
-                                 f"Ny giveaway startar nu – tryck {self.GIVEAWAY_EMOJI} på nästa inlägg!",
+                                 + (f"Ny giveaway startar nu – tryck {self.GIVEAWAY_EMOJI} på nästa inlägg!"
+                                    if self.cfg.get("giveaway_new", True) else
+                                    "Det här var den sista giveawayen – tack till alla som var med!"),
                     "allowed_mentions": {"users": [winner]}})
             else:
                 discord_api(token, "POST", f"/channels/{channel}/messages", {
-                    "content": f"Ingen var med den här veckan – ny chans nu! Tryck {self.GIVEAWAY_EMOJI} på nästa inlägg."})
+                    "content": (f"Ingen var med den här veckan – ny chans nu! Tryck {self.GIVEAWAY_EMOJI} på nästa inlägg."
+                                if self.cfg.get("giveaway_new", True) else
+                                "Ingen var med den här veckan. Det här var den sista giveawayen.")})
             old = discord_api(token, "GET", f"/channels/{channel}/messages/{message}") or {}
             discord_api(token, "PATCH", f"/channels/{channel}/messages/{message}", {
                 "content": (str(old.get("content") or "") + "\n\n✅ **Avslutad**"

@@ -4383,6 +4383,40 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertNotEqual(store.get_setting("giveaway:message"), first)              # nästa vecka igång
         self.assertEqual(vb.next_giveaway_draw(sunday), datetime(2026, 12, 13, 20, tzinfo=vb.STOCKHOLM))
 
+    def test_last_giveaway_is_drawn_but_no_new_one_starts(self):
+        store, _ = self.store()
+        api, calls = self.fake_discord([{"id": "70", "type": 0, "name": "giveaway"}])
+        reactions = [{"id": "7", "username": "gabbe"}]
+
+        def discord(token, method, path, payload=None, timeout=20):
+            if "/reactions/" in path and method == "GET":
+                return reactions
+            if path == "/guilds/9":
+                return {"owner_id": "1"}
+            if path.startswith("/guilds/9/members/"):
+                return {"user": {"id": path.rsplit("/", 1)[1]}}
+            if path == "/users/@me/channels":
+                return {"id": "dm" + payload["recipient_id"]}
+            if method == "GET" and "/messages/" in path:
+                return {"content": "🎁 VECKANS GIVEAWAY"}
+            if method in ("PUT", "PATCH", "DELETE") or path.startswith("/channels/dm"):
+                calls.append((method, path, payload))
+                return {"id": "1"}
+            return api(token, method, path, payload, timeout)
+
+        cfg = make_cfg()
+        bot = vb.Bot(cfg, [], FakeClient(), store, [])
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "tok"}), mock.patch.object(vb, "discord_api", discord), \
+                self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.discord_giveaway(datetime(2026, 12, 16, 12, tzinfo=vb.STOCKHOLM)), "ny giveaway startad")
+            cfg["giveaway_new"] = False                                      # den som pågår blir den sista
+            self.assertEqual(bot.discord_giveaway(datetime(2026, 12, 20, 20, 5, tzinfo=vb.STOCKHOLM)), "dragen (1 med)")
+        self.assertEqual(store.get_setting("giveaway:message"), "")
+        posts = [p["content"] for m, path, p in calls if m == "POST" and path == "/channels/70/messages"]
+        self.assertEqual(len(posts), 2)                                      # start + vinnaren, ingen ny
+        self.assertIn("sista giveawayen", posts[1])
+        self.assertIsNone(bot.discord_giveaway(datetime(2026, 12, 27, 20, 5, tzinfo=vb.STOCKHOLM)))
+
     def test_prize_text(self):
         self.assertEqual(vb.prize_text({"giveaway_days": 30}), "1 månads VIP-medlemskap")
         self.assertEqual(vb.prize_text({"giveaway_days": 7}), "1 veckas VIP-medlemskap")
