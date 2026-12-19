@@ -3318,6 +3318,7 @@ class LegitListener:
                 pass
             try:
                 self.revoke_from_config(store)
+                self.resend_from_config(store)
             except Exception as e:  # får aldrig stoppa lyssnandet
                 log.warning("Kunde inte återkalla inbjudningar (%s)", type(e).__name__)
             while True:
@@ -3477,6 +3478,12 @@ class LegitListener:
             name = parts[1].strip() if len(parts) > 1 else ""
             self.send_html(chat, "\n".join(self.revoke_purchase(name, store)) if name else
                            "Skriv namnet på köparen från Discord, t.ex. <code>/aterkalla Molscho</code>")
+            return
+        if command in ("/nylank", "/nylänk") and str(user_id) == self.owner(store) \
+                and (private or chat not in allowed):  # inte i fyndgruppen
+            name = parts[1].strip() if len(parts) > 1 else ""
+            self.send_html(chat, "\n".join(self.resend_purchase(name, store)) if name else
+                           "Skriv namnet på köparen från Discord, t.ex. <code>/nylank Molscho</code>")
             return
         if command in ("/ansokningar", "/ansökningar") and str(user_id) == self.owner(store) \
                 and (private or chat not in allowed):  # inte i fyndgruppen – där ser alla medlemmar
@@ -3969,6 +3976,53 @@ class LegitListener:
             return [f"Hittade inget köp från Discord med namnet <b>{escape(name, quote=False)}</b>."]
         return lines + ["", "Köparen får veta det i köptråden och kan betala resten och skicka en ny skärmdump där. "
                             "Har hen redan gått med i gruppen: ta bort hen i Telegram (gruppens medlemmar › Ta bort)."]
+
+    def resend_purchase(self, name: str, store: "Store") -> list[str]:
+        """Ny inbjudan till gruppen för ett VIP-köp från Discord: den gamla länken återkallas, en ny som fungerar
+        en gång skapas och köparen får den i köptråden."""
+        query, lines = fold(name), []
+        group = self.group_chat(store)
+        for key, raw in store.settings_starting_with("dpay:user:"):
+            try:
+                state = json.loads(raw or "{}")
+            except ValueError:
+                continue
+            who = str(state.get("name") or "")
+            if not query or query not in fold(who):
+                continue
+            old = state.get("link")
+            if old and group:
+                try:
+                    self.tg("revokeChatInviteLink", {"chat_id": group, "invite_link": old})
+                except (NotifyError, OSError):
+                    pass  # redan återkallad eller använd
+            try:
+                link = (self.tg("createChatInviteLink", {"chat_id": group, "name": "Discord-VIP", "member_limit": 1,
+                                                         "expire_date": int(time.time()) + 7 * 86400}) or {}).get("invite_link") \
+                    if group else None
+            except (NotifyError, OSError):
+                link = None
+            if not link:
+                lines.append(f"⚠️ <b>{escape(who, quote=False)}</b>: kunde <b>inte</b> skapa en ny inbjudan "
+                             "(boten behöver rätten Bjuda in användare).")
+                continue
+            state.update(status="godkänd", link=link, notify=True, revoked=False, resent=int(time.time()))
+            store.set_setting(key, json.dumps(state, ensure_ascii=False))
+            log.info("Discord-köp: skickade en ny inbjudan")
+            lines.append(f"🔗 <b>{escape(who, quote=False)}</b>: ny inbjudan skapad (fungerar en gång, i 7 dagar) – "
+                         "den skickas i köptråden i Discord inom någon minut. Den gamla länken fungerar inte längre.")
+        return lines or [f"Hittade inget köp från Discord med namnet <b>{escape(name, quote=False)}</b>."]
+
+    def resend_from_config(self, store: "Store") -> None:
+        """Engångsåtgärd: köpare i resend_invites i config.yaml får en ny inbjudan (en gång per namn)."""
+        for name in self.cfg.get("resend_invites") or []:
+            done = f"resend:done:{fold(str(name))}"
+            if store.get_setting(done):
+                continue
+            lines = self.resend_purchase(str(name), store)
+            store.set_setting(done, str(int(time.time())))
+            if self.owner(store):
+                self.to_applications(store, "sendMessage", {"text": "\n".join(lines), "parse_mode": "HTML"})
 
     def revoke_from_config(self, store: "Store") -> None:
         """Engångsåtgärd: köpare i revoke_invites i config.yaml får sin inbjudan återkallad (en gång per namn)."""

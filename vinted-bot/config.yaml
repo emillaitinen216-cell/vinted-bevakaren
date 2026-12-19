@@ -258,6 +258,10 @@ auto_tune: true
 # veta det i köptråden och kan betala resten där. Samma sak direkt i Telegram: /aterkalla namn
 revoke_invites: ["Molscho.URX"]
 
+# Köp från Discord som ska få en ny inbjudan (den gamla återkallas, görs en gång per namn). Köparen
+# får länken i köptråden. Samma sak direkt i Telegram: /nylank namn
+resend_invites: ["Molscho.URX"]
+
 # --------------------------------------------------------------------------
 # Sökningar
 #

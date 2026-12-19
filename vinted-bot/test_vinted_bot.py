@@ -4178,6 +4178,38 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertIn("återkallad", msg["content"])
         self.assertIn("150 kr", msg["content"])
 
+    def test_buyer_can_get_a_new_invite_in_the_thread(self):
+        store, listener, inbox, calls = self.discord_listener([{"id": "57", "type": 0, "name": "köp-vip"}])
+        store.set_setting("dpay:user:7", json.dumps({"thread": "777", "name": "Molscho.URX", "status": "godkänd",
+                                                     "link": "https://t.me/+gammal", "revoked": True, "last": "1",
+                                                     "since": int(time.time()), "owner_added": True}))
+        tg_calls = []
+
+        def tg_post(url, payload, timeout=20):
+            tg_calls.append((url.rsplit("/", 1)[1], payload))
+            if url.endswith("/createChatInviteLink"):
+                return {"ok": True, "result": {"invite_link": "https://t.me/+ny"}}
+            return {"ok": True, "result": True}
+        cfg = make_cfg()
+        cfg["resend_invites"] = ["molscho"]
+        with mock.patch.object(vb, "http_post_json", side_effect=tg_post):
+            owner = vb.LegitListener(TOKEN, Path(store.db.execute("PRAGMA database_list").fetchone()[2]), cfg,
+                                     [], LEGIT_TIPS, fixed_chat="-1001", api=LegitTelegram(), client=FakeListingClient())
+            store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
+            owner.resend_from_config(store)
+            owner.resend_from_config(store)                                   # bara en gång
+        self.assertEqual([p for m, p in tg_calls if m == "revokeChatInviteLink"],
+                         [{"chat_id": "-1001", "invite_link": "https://t.me/+gammal"}])
+        invite, = [p for m, p in tg_calls if m == "createChatInviteLink"]
+        self.assertEqual((invite["member_limit"], invite["name"]), (1, "Discord-VIP"))
+        self.assertIn("ny inbjudan skapad", [p for m, p in tg_calls if m == "sendMessage"][0]["text"])
+        state = json.loads(store.get_setting("dpay:user:7"))
+        self.assertEqual((state["status"], state["link"], state["revoked"]), ("godkänd", "https://t.me/+ny", False))
+        listener.poll(store)
+        msg = [p for m, path, p in calls if m == "POST" and path == "/channels/777/messages"][-1]
+        self.assertIn("https://t.me/+ny", msg["content"])
+        self.assertNotIn("återkallad", msg["content"])
+
     def test_support_message_opens_a_private_ticket(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "58", "type": 0, "name": "support"}])
         sent = []
