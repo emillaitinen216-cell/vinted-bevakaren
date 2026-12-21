@@ -258,10 +258,10 @@ vilket ämne styrs av `topics` i `config.yaml` (sökningarnas taggar). Utan
 Ämnen, eller utan rätten, kommer fynden i gruppen som vanligt. `/legit` som
 skrivs i ett ämne besvaras i samma ämne.
 
-**🛍️ Eget bruk.** En låst flik för medlemmar som vill köpa till sig själva: plagg från gruppens
-märken som ligger minst 40 % under vad de brukar säljas för (`bargain_share: 0.6`) men inte ger
-tillräcklig vinst för att säljas vidare. Utan ljud, högst `bargain_per_run` (8) per körning, och
-varje annons bara en gång. `bargain_topic: false` stänger av fliken.
+**🛍️ Till dig själv.** Plagg från gruppens märken som ligger minst 40 % under vad de brukar säljas för
+(`bargain_share: 0.6`) men inte ger tillräcklig vinst för att säljas vidare. De kommer i plaggets och märkets
+flik som vanliga fynd, märkta 🛍️ och utan ljud, högst `bargain_per_run` (8) per körning och varje annons bara
+en gång. De räknas inte i statistiken och markeras inte som sålda. `bargains: false` stänger av dem.
 
 **Märkesflikar.** Med `brand_topics: true` får varje märke också en egen flik
 (*Moncler*, *Stone Island* …). Varje fynd kommer både i plaggets flik och i

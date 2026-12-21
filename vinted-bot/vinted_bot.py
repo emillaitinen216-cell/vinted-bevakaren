@@ -109,7 +109,7 @@ DEFAULTS: dict = {
     "stats_topic": "📊 Statistik",
     "price_topic": "💰 Prischeck",
     "resell_topic": "📈 Resell Guide",
-    "bargain_topic": "🛍️ Eget bruk",     # plagg klart under vanligt pris för den som vill köpa till sig själv; false = av
+    "bargains": True,                   # 🛍️ plagg klart under vanligt pris, men för liten vinst för att sälja vidare: i flikarna, utan ljud
     "bargain_share": 0.6,               # ... högst så stor andel av vad plagget brukar säljas för (0.6 = minst 40 % under)
     "bargain_per_run": 8,               # högst så många per körning
     "wins_topic": "🏆 Vinster",             # öppen flik där medlemmarna visar sina vinster (/sald hamnar också här)      # låst flik: bevaka vilka plagg som helst + hur man resellar bäst         # flik där man skriver ett plagg och får vad det kostar på Vinted
@@ -726,31 +726,17 @@ def money(value: float) -> str:
     return f"{value:,.0f}".replace(",", " ")
 
 
-def bargain_message(deal: Deal, topic: str) -> Message:
+def bargain_message(deal: Deal, topic: str | None) -> Message:
     """Ett billigt plagg för eget bruk: hur mycket under vanligt pris, ingen vinstkalkyl."""
     it = deal.item
     under = max(0, round((1 - it.price / deal.resale) * 100))
     lines = [it.title, f"💰 {money(it.price)} kr · brukar säljas för ≈ {money(deal.resale)} kr",
-             f"📏 {it.size or '–'} · {it.condition or 'okänt skick'}"]
+             f"📏 {it.size or '–'} · {it.condition or 'okänt skick'}",
+             "👕 Till dig själv – för liten vinst för att sälja vidare"]
     if deal.suspicious:
         lines.append("⚠️ Misstänkt lågt pris – märket kopieras ofta, kolla äktheten (🔍 Legitcheck)")
     return Message(f"🛍️ {it.brand or 'Plagg'} – {money(it.price)} kr ({under} % under vanligt pris)", lines, it.url,
                    it.photo, topic=topic, silent=True, topic_only=True)
-
-
-def bargain_text(cfg: dict) -> str:
-    share = float(cfg.get("bargain_share") or 0.6)
-    return "\n".join([
-        f"<b>{escape(str(cfg.get('bargain_topic') or '🛍️ Eget bruk'), quote=False)}</b>",
-        "",
-        "Här kommer plagg från gruppens märken som ligger <b>minst " + f"{round((1 - share) * 100)} %" + " under</b> vad "
-        "de brukar säljas för – men inte tillräckligt billiga för att sälja vidare med vinst.",
-        "",
-        "Perfekt om du vill <b>köpa till dig själv</b>. Fynden kommer utan ljud. Har du en bevakning med maxpris "
-        "får du dem också privat, med ljud – tryck på knappen här under.",
-        "",
-        "Kolla alltid äktheten (🔍 Legitcheck) och köp med <b>Köp nu</b> på Vinted.",
-    ])
 
 
 def deal_message(deal: Deal, cfg: dict) -> Message:
@@ -3297,7 +3283,7 @@ def welcome_text(cfg: dict | None = None) -> str:
 # Flikarnas ikoner (ur Telegrams egna uppsättning – finns inte den första tas nästa). Märkesflikarna lämnas som de är, så att de skiljer sig från resten.
 TOPIC_ICONS = {"👋 Välkommen": "🎉", "📖 Start här": "📚"}
 TOPIC_ICON_KEYS = {"commands_topic": "🤖", "chat_topic": "💬 🗣", "stats_topic": "📊 📈", "price_topic": "💰", "resell_topic": "🎓",
-                   "wins_topic": "🏆", "bargain_topic": "🛍 🛒", "summary_topic": "⭐ 🔝"}
+                   "wins_topic": "🏆", "summary_topic": "⭐ 🔝"}
 
 
 def topic_icons(cfg: dict) -> dict[str, str]:
@@ -3444,8 +3430,7 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
     if cfg.get("brand_topics"):
         tabs.append("<b>Märkena</b> (Moncler, Barbour …)\nSamma fynd, ett märke per flik, utan ljud")
     tabs.append(f"<b>{e(summary)}</b>\nDygnets fem bästa kl. {cfg.get('daily_summary_hour') or 20}, veckorapport på söndagar")
-    for key, what in (("bargain_topic", "Klart under vanligt pris – för dig som vill köpa till dig själv"),
-                      ("price_topic", "Skriv ett plagg och få vad det kostar"),
+    for key, what in (("price_topic", "Skriv ett plagg och få vad det kostar"),
                       ("stats_topic", "Vilka märken som säljs snabbast, mest och med störst vinst"),
                       ("resell_topic", "Köpa rätt, fota och sälja snabbt"),
                       ("wins_topic", "Medlemmarnas vinster och topplistan"),
@@ -3469,6 +3454,8 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
         "",
         "<b>Så läser du ett fynd</b>",
         "🔥 <b>Moncler – 900 kr (≈ +1 100 kr)</b>\nPriset, och uppskattad vinst efter köparskydd och frakt",
+        *(["🛍️ <b>Nudie – 150 kr (60 % under vanligt pris)</b>\nBilligt att köpa till dig själv, men för liten vinst för att sälja vidare. Utan ljud"]
+          if cfg.get("bargains") else []),
         "🟢🟡🔴 Kopierisk · ⚠️ Misstänkt lågt pris",
         "⚡ Säljs snabbt · 📉 Prissänkt · ❌ Redan såld",
         "",
@@ -6382,7 +6369,7 @@ class Bot:
                     log.warning("Telegram: kunde inte lägga fyndet i märkesfliken (%s)", type(e).__name__)
 
     def notify_watchers(self, deal: Deal, msg: Message, bargain: bool = False) -> int:
-        """Skickar fyndet privat till dem som bevakar märket/storleken (/bevaka). bargain: ett plagg till 🛍️ Eget bruk –
+        """Skickar fyndet privat till dem som bevakar märket/storleken (/bevaka). bargain: ett plagg för eget bruk (🛍️) –
         bara till bevakningar med maxpris (de är många, och den som inte satt något pris väntar sig fynd med vinst)."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
         if not tg or not self.store:
@@ -6485,8 +6472,7 @@ class Bot:
                         notifier.post_info(self.info_pages(), buttons=self.info_buttons(), locked={"👋 Välkommen", "📖 Start här",
                                                                       str(self.cfg.get("commands_topic") or ""),
                                                                       str(self.cfg.get("stats_topic") or ""),
-                                                                      str(self.cfg.get("resell_topic") or ""),
-                                                                      str(self.cfg.get("bargain_topic") or "")})
+                                                                      str(self.cfg.get("resell_topic") or "")})
                         notifier.set_icons(topic_icons(self.cfg))
                     except Exception as e:  # ämnena får aldrig stoppa sökningarna
                         log.warning("Telegram: kunde inte förbereda ämnena (%s) – fortsätter", type(e).__name__)
@@ -6744,8 +6730,6 @@ class Bot:
             pages[str(resell)] = resell_text()
         if wins := self.cfg.get("wins_topic"):
             pages[str(wins)] = wins_text()
-        if bargain := self.cfg.get("bargain_topic"):
-            pages[str(bargain)] = bargain_text(self.cfg)
         return pages
 
     def info_buttons(self) -> dict[str, list]:
@@ -6753,14 +6737,13 @@ class Bot:
         name = (self.store.get_setting("bot:username") if self.store else "") or ""
         rows = {"👋 Välkommen": ("meny", "bevaka"), "📖 Start här": ("meny", "bevaka"),
                 self.cfg.get("commands_topic"): ("bevaka", "bevakningar", "pris", "legit", "folj", "foljer", "bokforing", "sald"),
-                self.cfg.get("resell_topic"): ("bevaka", "pris"), self.cfg.get("wins_topic"): ("bokforing", "sald", "topplista"),
-                self.cfg.get("bargain_topic"): ("bevaka",)}
+                self.cfg.get("resell_topic"): ("bevaka", "pris"), self.cfg.get("wins_topic"): ("bokforing", "sald", "topplista")}
         return {str(topic): menu_links(name, *actions) for topic, actions in rows.items() if topic and name}
 
     def maybe_bargain(self, item: Item, search: Search) -> bool:
-        """Plagg klart under vanligt pris som inte räcker för att sälja vidare: till fliken 🛍️ Eget bruk (utan ljud)."""
-        topic = self.cfg.get("bargain_topic")
-        if not topic or self.dry_run or not self.store:
+        """Plagg klart under vanligt pris som inte räcker för att sälja vidare: till plaggets och märkets flik som
+        vanliga fynd, men märkt 🛍️, utan ljud och utanför statistiken."""
+        if not self.cfg.get("bargains") or self.dry_run or not self.store:
             return False
         relaxed = replace(search, min_profit=-1e9, min_roi_percent=-1e9)
         deal, _ = evaluate(item, relaxed, self.cfg)  # samma märke, storlek, ord och skick som vanligt – utan vinstkravet
@@ -6769,8 +6752,9 @@ class Bot:
         if self.store.db.execute("SELECT 1 FROM bargains WHERE item_id = ?", (item.id,)).fetchone():
             return False
         full = getattr(self, "_bargains_sent", 0) >= int(self.cfg.get("bargain_per_run") or 8)
-        msg = bargain_message(deal, str(topic))
-        # Den som bevakar märket med ett maxpris får det också privat – även när fliken redan fått så många som den ska det här varvet.
+        topic, brand = topic_for(search.tags, self.cfg), self.brand_of(deal)
+        msg = bargain_message(deal, topic or brand)
+        # Den som bevakar märket med ett maxpris får det också privat – även när flikarna redan fått så många som de ska det här varvet.
         told = self.notify_watchers(deal, msg, bargain=True)
         if full and not told:
             return False
@@ -6785,7 +6769,9 @@ class Bot:
                     notifier._deliver(msg)
                     sent = True
                 except Exception as e:
-                    log.warning("Telegram: kunde inte skicka till %s (%s)", topic, type(e).__name__)
+                    log.warning("Telegram: kunde inte skicka ett plagg för eget bruk (%s)", type(e).__name__)
+        if sent and topic and brand and brand != topic:
+            self.send_brand_copy(msg, brand)
         self._bargains_sent = getattr(self, "_bargains_sent", 0) + 1
         return sent
 
