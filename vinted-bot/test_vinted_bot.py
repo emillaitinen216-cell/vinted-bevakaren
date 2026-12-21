@@ -12,6 +12,7 @@ from datetime import datetime
 from unittest import mock
 from pathlib import Path
 
+import bokforing as bok
 import vinted_bot as vb
 
 BASE = "https://www.vinted.se"
@@ -2626,6 +2627,144 @@ class ButtonMenuTests(unittest.TestCase):
         self.assertNotIn("tiktok", menus["all_private_chats"])
         for names in menus.values():
             self.assertTrue(all(re.fullmatch(r"[a-z0-9_]{1,32}", n) for n in names))
+
+
+class BookkeepingTests(unittest.TestCase):
+    """📒 Bokföring: köp, sålt, utgifter, vinst och marginal – privat per medlem."""
+    GROUP, setUp, say, press = "-1001", ButtonMenuTests.setUp, ButtonMenuTests.say, ButtonMenuTests.press
+    buttons = staticmethod(ButtonMenuTests.buttons)
+
+    def books(self, user=7):
+        return vb.Books(self.store.db, user)
+
+    def deal(self, item_id=42, total=451, title="Maya jacka"):
+        self.store.db.execute("INSERT INTO deals (item_id, ts, brand, title, price, total, resale) VALUES (?, 5, 'Moncler', ?, 420, ?, 1200)",
+                              (item_id, title, total))
+        self.store.db.commit()
+
+    def test_amounts_and_dates(self):
+        for text, want in {"Moncler väst 450": ("Moncler väst", 450), "Levi's 501 300 kr": ("Levi's 501", 300), "väst 1 200": ("väst", 1200),
+                           "väst: 449,50 kr": ("väst", 449.5), "Dunk 42": ("Dunk", 42), "ingen siffra": ("ingen siffra", None),
+                           "650": ("", 650), "Jeans 34/32": ("Jeans 34/32", None)}.items():
+            self.assertEqual(bok.take_amount(text), want, text)
+        now = datetime(2026, 12, 21, 15, tzinfo=vb.STOCKHOLM)
+        day = lambda t: datetime.fromtimestamp(bok.take_date(t, now)[1], vb.STOCKHOLM).strftime("%Y-%m-%d")
+        self.assertEqual([day(x) for x in ("a 1 3/12", "a 1 24/12", "a 1 2026-11-30", "a 1", "a 1 34/32")],
+                         ["2026-12-03", "2025-12-24", "2026-11-30", "2026-12-21", "2026-12-21"])
+
+    def test_buy_sell_and_the_numbers(self):
+        self.assertIn("vinst och marginal", self.say("📒 Bokföring")["text"])
+        self.press("k:kop")
+        self.assertIn("saknar pris", self.say("Moncler väst")["text"])                 # frågan står kvar
+        self.say("Moncler väst 400")
+        page = self.say("💸 Sålt ett plagg")
+        self.press(self.buttons(page)["Moncler väst · 400 kr"])
+        self.assertIn("Skriv bara priset", self.say("massor")["text"])
+        page = self.say("1000 kr")
+        for part in ("Vinst: +600 kr", "Marginal: 60 %", "Avkastning: 150 %", ": +600 kr"):
+            self.assertIn(part, page["text"])
+        self.press("k:utgift")
+        self.say("Påsar 100")
+        self.press("k:kop")
+        self.say("Nudie 200\nBarbour 300")
+        page = self.press("k:hem")["text"]
+        for part in ("Vinst: +500 kr", "Marginal: 50 %", "Avkastning: 125 %", "Utgifter 100 kr", "I lager nu: 2 plagg, 500 kr"):
+            self.assertIn(part, page)
+        self.assertEqual(self.store.leaderboard(0), [])                                # syns inte för andra
+        self.assertEqual(self.books(1).rows(), [])
+
+    def test_leaderboard_is_a_choice_and_follows_changes(self):
+        self.say("💸 Sålt ett plagg")
+        page = self.say("Moncler väst 1200 450")
+        i = self.books().rows()[0]["id"]
+        self.press(self.buttons(page)["🏆 Visa på topplistan"])
+        self.assertEqual(self.store.leaderboard(0)[0][2:], (750, 1))
+        self.press(f"k:ps:{i}")
+        self.say("1000")
+        self.assertEqual(self.store.leaderboard(0)[0][2:], (550, 1))
+        self.press(f"k:av:{i}")
+        self.assertEqual(self.store.leaderboard(0), [])
+        self.press(f"k:top:{i}")
+        self.press(f"k:o:{i}")                                                         # inte såld längre
+        self.assertEqual((self.store.leaderboard(0), self.books().get(i)["sold_ts"]), ([], None))
+        self.press(f"k:xx:{i}")
+        self.assertEqual(self.books().rows(), [])
+
+    def test_claimed_deal_is_booked_with_one_tap_and_sald_sells_it(self):
+        self.deal()
+        self.store.set_setting(f"claim:{self.GROUP}:item:42", json.dumps({"id": 7, "name": "Kim"}))
+        self.store.set_setting(f"claim:{self.GROUP}:item:43", json.dumps({"id": 8, "name": "Bo"}))
+        page = self.press("k:kop")
+        self.press(self.buttons(page)["🙋 Moncler Maya jacka · 500 kr"])
+        self.press("k:d:42")                                                           # dubbeltryck ger ingen dubblett
+        (row,) = self.books().rows()
+        self.assertEqual((row["title"], row["bought"], row["item_id"]), ("Moncler Maya jacka", 500, 42))
+        self.press(f"k:pk:{row['id']}")
+        self.say("480")
+        self.say("/sald 1000 https://www.vinted.se/items/42-x")
+        (row,) = self.books().rows()
+        self.assertEqual((row["bought"], row["sold"], row["board"]), (480, 1000, 42))  # det man verkligen betalade
+        self.assertEqual(self.store.leaderboard(0)[0][2:], (520, 1))
+        self.say("/sald 1100 480 https://www.vinted.se/items/42-x")                    # rättar, dubblar inte
+        self.assertEqual([r["sold"] for r in self.books().rows()], [1100])
+
+    def test_link_can_be_booked(self):
+        page = self.say("https://www.vinted.se/items/77-jacka")
+        self.assertIn("vad du betalade", self.press(self.buttons(page)["🛒 Köpt"])["text"])
+        self.say("Barbour 300")
+        self.assertEqual([(r["title"], r["item_id"]) for r in self.books().rows()], [("Barbour", 77)])
+
+    def test_others_rows_strangers_and_old_buttons(self):
+        i = self.books(1).add("Hemlig", 100, 5)
+        for data in ("k:e:", "k:v:", "k:pk:", "k:x:", "k:xx:", "k:top:", "k:o:"):
+            page = self.press(f"{data}{i}")
+            self.assertNotIn("Hemlig", json.dumps(page, ensure_ascii=False))
+        self.assertEqual(len(self.books(1).rows()), 1)
+        self.assertIsNone(self.press("k:hem", user=99))
+        self.assertIsNone(self.press("k:hem", user=7, chat=8))
+        for data in ("k:", "k:p:2026-99", "k:h:t", "k:e:x", "k:l:99", "k:zz", "k:d:0"):
+            self.press(data)
+        self.assertIn("Bara för medlemmar", self.say("/bokföring", user=99)["text"])
+
+    def test_months_and_history(self):
+        now = datetime.now(vb.STOCKHOLM)
+        this = f"{now:%Y-%m}"
+        before = bok.step_month(this, -1)
+        start = bok.period_range(before, vb.STOCKHOLM)[0]
+        for n in range(12):
+            i = self.books().add(f"Nudie {n}", 100, start)
+            self.books().set(i, sold=300, sold_ts=start + 3 * 86400)
+        self.assertIn("Inget sålt", self.press("k:hem")["text"])
+        page = self.press(f"k:p:{before}")
+        self.assertIn("+2 400 kr", page["text"])
+        self.assertIn("sålt på 3 dagar", page["text"])
+        page = self.press(f"k:h:{before}:0")
+        self.assertIn("Fler ▶️", self.buttons(page))
+        self.assertEqual(len([b for b in self.buttons(self.press(f"k:h:{before}:1")) if "Nudie" in b]), 4)
+        self.assertEqual((bok.step_month("2026-01", -1), bok.step_month("2026-12", 1)), ("2025-12", "2027-01"))
+        self.assertTrue(all(len(d.encode()) <= 64 for d in self.buttons(page).values()))
+
+    def test_file(self):
+        self.books().add("=HYPERLINK(1)", 99.5, 1_790_000_000)
+        i = self.books().add("Moncler; väst", 400, 1_790_000_000, 42)
+        self.books().set(i, sold=1000, sold_ts=1_790_500_000)
+        with mock.patch.object(vb, "http_post_file") as post:
+            self.press("k:fil")
+        data = post.call_args[0][4].decode("utf-8-sig")
+        self.assertIn('Sålt;"Moncler; väst";2026-09-21;2026-09-27;400;1000;600;60;https://www.vinted.se/items/42', data)
+        self.assertIn("I lager;'=HYPERLINK(1);2026-09-21;;99,5;;;;", data)
+        self.assertIn(";400;1000;600;60;", data.splitlines()[-1])
+        with mock.patch.object(vb, "http_post_file", side_effect=vb.NotifyError(400, "x")):
+            self.assertIn("gick inte att skicka", self.press("k:fil")["text"])
+
+    def test_old_sales_are_imported_once(self):
+        self.store.db.execute("DROP TABLE books")
+        self.deal()
+        self.store.record_sale(7, "Kim", 42, 900, 500)
+        self.store.record_sale(7, "Kim", -5, 300, 100)
+        for _ in range(2):
+            vb.Books.setup(self.store.db)
+        self.assertEqual({(r["title"], r["sold"], r["item_id"]) for r in self.books().rows()}, {("Maya jacka", 900, 42), ("Plagg", 300, 0)})
 
 
 class MoreGroupFeatureTests(unittest.TestCase):

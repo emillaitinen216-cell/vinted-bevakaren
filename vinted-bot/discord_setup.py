@@ -119,6 +119,7 @@ def vip_card(link: str) -> dict:
                 "• Egna bevakningar på vilket märke som helst",
                 "• Prischeck och legitcheck utan gräns",
                 "• Färdig annonstext när du ska sälja",
+                "• Egen bokföring: vinst, marginal och lager",
                 "• Alla fynd live här i Discord också"])),
             ("Pris", "**150 kr**, eller **75 kr** med en kod från <#bjud-in>", True),
             ("Vad har sålts?", "Se <#sålda-fynd>", True),
@@ -181,6 +182,7 @@ def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0) -
                              "• Telegram-gruppen med allt ovan",
                              "• Alla fynd live i <#vip-fynd> och en kanal per märke",
                              "• Prischeck och legitcheck utan gräns",
+                             "• Egen bokföring i Telegram: vinst, marginal och lager",
                              "• Annonstext i <#vip-säljhjälp> och marknadsrapport varje måndag"])),
                          ("Köp här i Discord", "Tryck på 💳 i <#köp-vip>. Du får en privat tråd med pris och betalning, och "
                                                "inbjudan till Telegram-gruppen när betalningen är godkänd."),

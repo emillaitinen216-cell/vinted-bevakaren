@@ -304,6 +304,13 @@ Moncler Maya för 1 200 kr – +750 kr i vinst!* (`wins_topic`).
 - I fynden står hur ofta liknande fynd har sålts, t.ex. *⚡ Går fort: 63 % av liknande fynd
   såldes inom ett dygn, ofta inom 35 min*.
 
+**📒 Bokföring.** Knappen *📒 Bokföring* (eller `/bokforing`) i den privata chatten: varje medlem skriver
+in köp, försäljningar och utgifter och ser vinst, marginal (vinst / sålt för), avkastning (vinst / köpt för),
+snittid till såld och vad som ligger i lager – per månad, år och totalt. Fynd man tryckt *🙋 Jag tar den* på
+bokförs med ett tryck, `/sald` hamnar där automatiskt, och allt kan laddas ner som en Excel-fil. Ingen annan
+medlem ser siffrorna; ett plagg kommer på topplistan bara med `/sald` eller knappen *🏆 Visa på topplistan*.
+Koden finns i `bokforing.py`.
+
 **👀 /följ.** `/följ` + länk till en Vinted-annons (eller som svar på ett fynd) ger ett
 privat meddelande när priset sänks eller när annonsen blir såld. `/följer` visar
 annonserna och `/avfölj 2` eller `/avfölj alla` slutar följa. Varje annons kollas ungefär
