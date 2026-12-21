@@ -88,30 +88,9 @@ def has_face(image) -> bool:
     return False
 
 
-def gallery_photo(body: str) -> str | None:
-    """Plaggets första bild ur annonssidan. Bara bilder i själva galleriet räknas – annars blir det säljarens profilbild."""
-    if "self.__next_f.push" in body:
-        body = "".join(json.loads(m.group(1)) for m in vb._NEXT_F.finditer(body))
-    decoder = json.JSONDecoder()
-    for m in re.finditer(r'\{"data":', body):
-        try:
-            part, _ = decoder.raw_decode(body, m.start())
-        except ValueError:
-            continue
-        if part.get("name") != "gallery" or not isinstance(part.get("data"), dict):
-            continue
-        for photo in part["data"].get("photos") or []:
-            links = [photo.get("url"), photo.get("full_size_url")] if isinstance(photo, dict) else [photo]
-            links += re.findall(r'https://[^"\\\s]+', json.dumps(photo))
-            for link in links:
-                if re.match(r"https://images\d*\.vinted\.net/", str(link or "")):
-                    return link
-    return None
-
-
 def listing_photo(client: vb.VintedClient, item_id: int) -> str | None:
-    """För fynd från tiden innan boten sparade bildlänken."""
-    return gallery_photo(client.fetch_listing_page(item_id) or "")
+    """Plaggets huvudbild från annonssidan, för fynd från tiden innan boten sparade bildlänken."""
+    return next(iter(vb.listing_photos(client.fetch_listing_page(item_id) or "", item_id)), None)
 
 
 def save_photo(url: str, path: Path) -> bool:

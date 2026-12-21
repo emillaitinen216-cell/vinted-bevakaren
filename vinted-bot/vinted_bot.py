@@ -2520,6 +2520,25 @@ class Listing:
         return fold(self.status) in ("sald", "sold")
 
 
+def listing_photos(body: str, item_id: int) -> list[str]:
+    """Annonsens egna bilder, huvudbilden först. Listan ligger direkt efter annonsens id på sidan; delen "gallery" är ofta
+    bara en hänvisning dit. Andra bilder på sidan (säljarens profilbild, liknande annonser) räknas aldrig."""
+    if "self.__next_f.push" in body:
+        body = "".join(json.loads(m.group(1)) for m in _NEXT_F.finditer(body))
+    own, decoder = re.compile(rf'"(?:item_)?id":\s*"?{int(item_id)}\b'), json.JSONDecoder()
+    for m in re.finditer(r'"photos":\s*(?=\[)', body):
+        if not own.search(body, max(0, m.start() - 1000), m.start()):
+            continue
+        try:
+            photos, _ = decoder.raw_decode(body, m.end())
+        except ValueError:
+            continue
+        photos = [p for p in photos if isinstance(p, dict) and re.match(r"https://images\d*\.vinted\.net/", str(p.get("url") or ""))]
+        if photos:
+            return [p["url"] for p in sorted(photos, key=lambda p: not p.get("is_main"))]
+    return []
+
+
 def parse_listing(body: str, base_url: str, item_id: int) -> Listing | None:
     """Läser en annonssida (RSC eller HTML). None om sidan inte känns igen."""
     if "self.__next_f.push" in body:
@@ -2564,7 +2583,7 @@ def parse_listing(body: str, base_url: str, item_id: int) -> Listing | None:
         size=attrs.get("size", ""),
         condition=attrs.get("status", ""),
         description=_txt((plugins.get("description") or {}).get("description")),
-        photos=len((plugins.get("gallery") or {}).get("photos") or []),
+        photos=len(listing_photos(body, item_id)),
         price=_amount(asking) if asking.get("currencyCode") in ("SEK", None) else None,
         seller_reviews=int(reviews) if isinstance(reviews, (int, float)) else None,
         seller_rating=rating,

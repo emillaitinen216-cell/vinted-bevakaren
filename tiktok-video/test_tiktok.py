@@ -38,17 +38,6 @@ class TikTokTests(unittest.TestCase):
             self.skipTest("opencv eller pillow saknas")
         self.assertFalse(tiktok.has_face(Image.new("RGB", (400, 500), "white")))
 
-    def test_photo_is_the_garment_and_never_the_seller(self):
-        def part(name, data):  # samma ordning som hos Vinted: namnet står EFTER innehållet
-            return '["$","$L8a",null,' + json.dumps({"data": data, "exposures": [], "name": name, "type": name}) + "]"
-        seller = part("user_info_header", {"photo": {"url": "https://images1.vinted.net/t/hund.jpeg?s=1"}})
-        garment = "https://images1.vinted.net/t/plagg.webp?s=2&x=3"
-        for photo in ({"id": 1, "url": garment}, {"id": 1, "thumbnails": [{"url": garment}]}):
-            page = seller + part("gallery", {"item_id": "1", "photos": [photo, {"url": "https://images1.vinted.net/t/2.webp"}]}) + seller
-            self.assertEqual(tiktok.gallery_photo(page), garment)
-            self.assertEqual(tiktok.gallery_photo(f"<script>self.__next_f.push([1,{json.dumps(page)}])</script>"), garment)
-        self.assertIsNone(tiktok.gallery_photo(seller + part("gallery", {"photos": []}) + seller))
-
     def test_only_real_sold_deals_without_warnings(self):
         self.deal(1)
         self.deal(2, status=None)                       # inte såld än

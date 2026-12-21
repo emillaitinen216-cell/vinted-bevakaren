@@ -1208,16 +1208,23 @@ def plugin(name, data):
 def listing_page(item_id=42, brand="Moncler", price="1200.00", reviews=0, rating=0, photos=2, title="Moncler jacka",
                  description="Fin jacka", condition="Mycket bra", catalog=(5, 1206, 2052, 2536), verification=None):
     """En annonssida i samma format som Vinteds (RSC), med bara de delar legitcheck läser."""
+    avatar = {"photo": {"url": "https://images1.vinted.net/t/hund/f800/h.jpeg?s=1"}, "photos": [
+        {"is_main": True, "url": "https://images1.vinted.net/t/hund/f800/h.jpeg?s=1"}]}  # säljarens profilbild
     parts = [
+        plugin("seller_badge", avatar),
         plugin("summary", {"item_id": str(item_id), "lines": [{"elements": [{"style": "title", "type": "text",
                                                                              "value": title}]}]}),
-        plugin("gallery", {"item_id": str(item_id), "photos": [{"id": str(i)} for i in range(photos)]}),
+        '["$","$L9b",null,' + json.dumps({"data": {  # bilderna ligger för sig; "gallery" hänvisar bara dit
+            "accessibility_label": title, "is_closed": False, "item_id": str(item_id), "photos": [
+                {"id": str(i), "is_main": i == 0, "thumbnails": [{"url": f"https://images1.vinted.net/t/{i}/70x100/a.webp?s=1"}],
+                 "url": f"https://images1.vinted.net/t/{i}/f800/a.webp?s=1&x=2"} for i in range(photos)]}}) + "]",
+        '["$","$L8a",null,{"data":{"data":"$c2:props:children:props:data","exposures":[],"name":"gallery","type":"gallery"}}]',
         plugin("attributes", {"item_id": str(item_id), "attributes": [
             {"code": "brand", "data": {"value": brand}}, {"code": "size", "data": {"value": "L"}},
             {"code": "status", "data": {"value": condition}}]}),
         plugin("description", {"item_id": str(item_id), "description": description}),
         plugin("user_info_header", {"item_id": str(item_id), "name": "säljare", "feedback_count": reviews,
-                                    "feedback_reputation": rating, "business": False}),
+                                    "feedback_reputation": rating, "business": False, "photo": avatar["photo"]}),
         plugin("breadcrumbs", {"item_id": str(item_id), "breadcrumbs": [{"url": f"/catalog/{c}-x"} for c in catalog]}),
         plugin("ask_seller", {"item_id": str(item_id), "is_reserved": False}),
         json.dumps({"pricingServices": {"services": {"itemVerification": verification},
@@ -2403,6 +2410,15 @@ class MoreGroupFeatureTests(unittest.TestCase):
         return bot.run_search(search)
 
     # --- kopierisk ---
+
+    def test_listing_photos_are_the_items_own(self):
+        page = listing_page(photos=3)
+        want = [f"https://images1.vinted.net/t/{i}/f800/a.webp?s=1&x=2" for i in range(3)]
+        for body in (page, f"<script>self.__next_f.push([1,{json.dumps(page)}])</script>"):
+            self.assertEqual(vb.listing_photos(body, 42), want)
+        self.assertEqual(vb.parse_listing(page, BASE, 42).photos, 3)
+        self.assertEqual(vb.listing_photos(listing_page(photos=0), 42), [])  # aldrig säljarens profilbild
+        self.assertEqual(vb.listing_photos(page, 4), [])
 
     def test_risk_line(self):
         good = vb.parse_listing(listing_page(reviews=80, rating=0.98, photos=12), BASE, 42)
