@@ -2767,18 +2767,6 @@ class ResaleToolsTests(unittest.TestCase):
         self.assertIn("Moncler Maya dunjacka – stl L", dm["text"])
         self.assertIn("Prisförslag: 2 500 kr", dm["text"])
 
-    def test_sell_speed_line(self):
-        notifier = FakeNotifier()
-        bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [notifier])
-        for item_id, after in ((1, 300), (2, 900), (3, 1500)):
-            self.log_deal(item_id)
-            self.store.record_sent(self.GROUP, item_id, item_id, "photo", "x", "u")
-            self.store.db.execute("UPDATE sent SET status = 'SÅLD', sold_after = ? WHERE item_id = ?", (after, item_id))
-        bot.notify(vb.Deal(item(id=5, brand="Moncler"), "Moncler", resale=2500, cost=999, profit=1500, roi=1))
-        self.assertIn("⚡ Moncler-fynd brukar säljas inom 15 min – var snabb", notifier.sent[0].lines)
-        bot.notify(vb.Deal(item(id=6, brand="Nudie Jeans"), "Test", resale=400, cost=200, profit=200, roi=1))
-        self.assertFalse(any(line.startswith("⚡") for line in notifier.sent[1].lines))
-
     def test_monthly_leaderboard_on_the_first(self):
         notifier = FakeNotifier()
         bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [notifier])
@@ -2832,6 +2820,118 @@ class TuneAndFollowTests(unittest.TestCase):
             bot.auto_tune(today + vb.timedelta(days=day))
         self.assertEqual(slow.min_profit, 150)
         self.assertEqual(vb.Bot(make_cfg(auto_tune=False), [slow], FakeClient(), self.store, []).auto_tune(), [])
+
+    def test_raised_limit_goes_back_when_deals_sell_or_are_too_few(self):
+        good, few, slow, middle = (make_search(self.cfg, name=n, min_profit=100) for n in ("Bra", "Få", "Slö", "Mitten"))
+        for i in range(6):
+            self.deal("Bra", 100 + i, sold_after=7200 if i < 3 else None)      # 50 % sålda, men inte på minuter
+            self.deal("Slö", 200 + i)
+        for i in range(8):
+            self.deal("Mitten", 300 + i, sold_after=7200 if i < 2 else None)   # 25 %: lagom
+        for s in (good, few, slow, middle):
+            self.store.set_setting(f"tune:{s.name}", "1.500")
+        bot = vb.Bot(self.cfg, [good, few, slow, middle], FakeClient(), self.store, [])
+        today = datetime.now(vb.STOCKHOLM).replace(hour=12, minute=0, second=0, microsecond=0)
+        with self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(sorted(bot.auto_tune(today)), ["Bra", "Få"])
+        self.assertEqual([s.min_profit for s in (good, few, slow, middle)], [135, 135, 150, 150])
+        with self.assertLogs("vinted-bot", "INFO"):
+            for day in range(1, 8):
+                self.store.set_setting("tune:last", "")
+                self.store.db.execute("UPDATE deals SET ts = ?", (int(today.timestamp()) - 3 * 86400,))
+                bot.auto_tune(today)
+        self.assertEqual(good.min_profit, 100)                                     # aldrig under config.yaml den vägen
+
+    def test_removed_listings_do_not_count_as_unsold(self):
+        for i in range(4):
+            self.deal("X", 400 + i, sold_after=600 if i < 2 else None)
+        self.store.db.execute("UPDATE sent SET status = 'BORTTAGEN' WHERE item_id = 403")
+        now = int(vb.time.time())
+        self.assertEqual(self.store.search_outcomes("X", now - 14 * 86400, now - 86400)[:2], (3, 2))
+
+    def test_extra_searches_follow_what_sells_fast(self):
+        searches = [make_search(self.cfg, name=n, hot=n in ("A", "B")) for n in ("A", "B", "C", "D")]
+        for i in range(4):
+            self.deal("C", 500 + i, sold_after=900)                                # säljs snabbt, inte hot i config
+            self.deal("D", 600 + i, sold_after=40000)                              # säljs, men inte snabbt
+        bot = vb.Bot(self.cfg, searches, FakeClient(), self.store, [])
+        with self.assertLogs("vinted-bot", "INFO"):
+            bot.auto_tune()
+        self.assertEqual([s.name for s in searches if s.hot], ["A", "C"])          # lika många som i config.yaml
+        self.assertEqual([s.name for s in searches if s.base_hot], ["A", "B"])
+        off = vb.Bot(make_cfg(auto_tune=False), searches, FakeClient(), self.store, [])
+        off.apply_tuning()
+        self.assertEqual([s.name for s in searches if s.hot], ["A", "B"])
+
+    def test_deal_says_how_similar_deals_sold_and_slow_ones_are_silent(self):
+        notifier = FakeNotifier()
+        bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [notifier])
+        for i in range(10):
+            self.deal("Snabb", 700 + i, sold_after=1500 if i < 6 else None)
+            self.deal("Slö", 800 + i, sold_after=1500 if i < 1 else None)
+            self.deal("Mitten", 900 + i, sold_after=1500 if i < 3 else None)
+        self.deal("Ny", 950, sold_after=60)
+        for n, name in enumerate(("Snabb", "Slö", "Mitten", "Ny")):
+            bot.notify(vb.Deal(item(id=n + 1), name, resale=400, cost=200, profit=200, roi=1))
+        lines = [next((x for x in m.lines if x[0] in "⚡🐢📊"), None) for m in notifier.sent]
+        self.assertEqual(lines, ["⚡ Går fort: 60 % av liknande fynd såldes inom ett dygn, ofta inom 25 min",
+                                 "🐢 Säljs långsamt: 1 av 10 liknande fynd såldes inom ett dygn – pruta gärna",
+                                 "📊 30 % av liknande fynd såldes inom ett dygn", None])
+        self.assertEqual([m.silent for m in notifier.sent], [False, True, False, False])
+
+    def test_resale_is_never_above_what_the_brand_is_listed_for(self):
+        search = make_search(self.cfg)
+        rule = search.all_rules()[0]
+        base, brand = rule.resale, rule.label
+        client = FakeClient()
+        client.pages = {1: [item(id=i, brand=brand, price=base * 0.8) for i in range(30)]
+                        + [item(id=99, brand=brand, price=1, title="Barnjacka barn")]}
+        bot = vb.Bot(self.cfg, [search], client, self.store, [])
+        with mock.patch.object(bot, "_pause"):
+            self.assertEqual(bot.measure_market(now=1e9), [search.name])
+            self.assertEqual(rule.resale, round(base * 0.8))
+            self.assertEqual(bot.measure_market(now=1e9 + 3600), [])               # nyss mätt
+            client.pages = {1: [item(id=i, brand=brand, price=base * 3) for i in range(30)]}
+            bot.measure_market(now=1e9 + 4 * 86400)
+            self.assertEqual(rule.resale, base)                                    # höjs aldrig över config.yaml
+            client.pages = {1: [item(id=i, brand=brand, price=1) for i in range(30)]}
+            for day in range(8, 60, 4):
+                bot.measure_market(now=1e9 + day * 86400)
+            self.assertAlmostEqual(rule.resale, base * 0.7)                        # och sänks aldrig hur långt som helst
+            self.store.set_setting(f"market:{search.name}", "{}")
+            client.pages = {1: [item(id=i, brand=brand, price=1) for i in range(5)]}
+            bot.measure_market(now=1e9 + 90 * 86400)
+            self.assertEqual(rule.resale, base)                                    # för få annonser för att säga något
+        self.assertIsNone(self.store.seen_price(1, search.name))                   # mätningen räknas inte som sedd
+
+    def test_owner_is_told_once_when_a_job_keeps_failing(self):
+        tg = vb.TelegramNotifier(TOKEN, "-1001", store=self.store, fallback_chat="1")
+        bot, sent = vb.Bot(self.cfg, [], FakeClient(), self.store, [tg]), []
+        with mock.patch.object(tg, "send_private", side_effect=lambda chat, msg: sent.append((chat, msg))):
+            for _ in range(5):
+                bot.job_result("veckans giveaway", vb.NotifyError(404, "hemligt 12345"))
+            self.assertEqual([(c, m.title) for c, m in sent], [("1", "🚨 Något i boten har slutat fungera")])
+            self.assertIn("3 gånger i rad (HTTP 404)", sent[0][1].lines[0])
+            bot.job_result("veckans giveaway", None)
+            bot.job_result("veckans giveaway", None)
+            bot.job_result("annat", ValueError())                                  # enstaka fel: tyst
+            bot.job_result("annat", None)
+        self.assertEqual([m.title for _, m in sent][1:], ["✅ Fungerar igen"])
+
+    def test_owner_is_told_about_members_without_an_application(self):
+        self.api, self.sent = MembersTelegram(members=(7,)), []
+        lis = vb.LegitListener(TOKEN, self.db, self.cfg, [], {}, fixed_chat=self.GROUP)
+        self.store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
+        told = []
+        with mock.patch.object(lis, "send_html", side_effect=lambda chat, text, *a: told.append((chat, text))):
+            new = {"id": 50, "first_name": "B<S"}
+            self.assertTrue(lis.joined_without_request(new, new, self.store))
+            self.assertFalse(lis.joined_without_request(new, {"id": 1}, self.store))          # ägaren lade till
+            self.assertFalse(lis.joined_without_request({"id": 51, "is_bot": True}, {"id": 51}, self.store))
+            self.store.set_membership(52, self.GROUP, "vinst", 30)
+            self.assertFalse(lis.joined_without_request({"id": 52}, {"id": 52}, self.store))  # känd medlem
+        self.assertEqual([c for c, _ in told], ["1"])
+        self.assertIn("B&lt;S gick med via en direktlänk", told[0][1])
 
     def listener(self, body):
         self.api = MembersTelegram(members=(7,))
@@ -3006,7 +3106,7 @@ class SpareTimeTests(unittest.TestCase):
     def test_hot_searches_run_again_until_the_spare_time_is_used(self):
         store = vb.Store(":memory:")
         self.addCleanup(store.db.close)
-        cfg = make_cfg()
+        cfg = make_cfg(market_check=False)
         searches = [make_search(cfg, name=n, hot=(n == "A")) for n in ("A", "B")]
         client = NamedClient()
         bot = vb.Bot(cfg, searches, client, store, [])
@@ -3581,7 +3681,7 @@ class DiscordSetupTests(unittest.TestCase):
         import discord_setup
         api, calls = self.fake_discord()
         created = discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0)
-        self.assertEqual(created, ["guide", "välkommen", "regler", "vip-telegram", "support", "giveaway", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
+        self.assertEqual(created, ["guide", "välkommen", "regler", "vip-telegram", "support", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
                                    "mina-vinster", "köp-sälj-byt", "tips", "köp-vip", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack",
                                    "💎 VIP-medlemmar (räknare)"])
         counter = next(p for m, path, p in calls if m == "POST" and p and p.get("type") == 2)
@@ -4416,6 +4516,65 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertEqual(len(posts), 2)                                      # start + vinnaren, ingen ny
         self.assertIn("sista giveawayen", posts[1])
         self.assertIsNone(bot.discord_giveaway(datetime(2026, 12, 27, 20, 5, tzinfo=vb.STOCKHOLM)))
+
+    def test_giveaway_with_deleted_channel_is_cancelled_once(self):
+        store, _ = self.store()
+        for key, value in (("giveaway:message", "555"), ("giveaway:ends", "1"), ("discord:channel:giveaway", "70")):
+            store.set_setting(key, value)
+        api, calls = self.fake_discord([{"id": "80", "type": 0, "name": "guide"}])
+        guide = [{"id": "3", "author": {"bot": True}, "content": "Gratis: tips och vinster, och veckans giveaway i <#70> "
+                                                               "där du kan vinna en månads VIP.\n**VIP:** allt."},
+                 {"id": "4", "author": {"bot": True}, "content": "annat"}]
+
+        def discord(token, method, path, payload=None, timeout=20):
+            if path.startswith("/channels/70/"):
+                raise vb.NotifyError(404, '{"message": "Unknown Channel", "code": 10003}')
+            if method == "GET" and path.startswith("/channels/80/messages"):
+                return guide
+            if method == "PATCH":
+                calls.append((method, path, payload))
+                return {}
+            return api(token, method, path, payload, timeout)
+
+        tg = vb.TelegramNotifier(TOKEN, "-1001", store=store, fallback_chat="1")
+        bot, told = vb.Bot(make_cfg(giveaway_new=False), [], FakeClient(), store, [tg]), []
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "tok"}), mock.patch.object(vb, "discord_api", discord), \
+                mock.patch.object(tg, "send_private", side_effect=lambda chat, msg: told.append(msg)), \
+                self.assertLogs("vinted-bot", "INFO"):
+            self.assertEqual(bot.discord_giveaway(), "avslutad utan dragning")
+            for _ in range(3):
+                self.assertIsNone(bot.discord_giveaway())
+        self.assertEqual([m.title for m in told], ["🎁 Giveawayen kunde inte dras"])
+        self.assertEqual(store.db.execute("SELECT COUNT(*) FROM giveaway_codes").fetchone()[0], 0)
+        self.assertEqual([(path, p["content"]) for m, path, p in calls if m == "PATCH"],
+                         [("/channels/80/messages/3", "Gratis: tips och vinster.\n**VIP:** allt.")])
+
+    def test_reactions_are_only_read_when_the_count_changes(self):
+        store, _ = self.store()
+        store.set_setting("discord:channel:välj-roller", "60")
+        reads, counts = [], {"🌱": 1, "👖": 1}
+
+        def api(token, method, path, payload=None, timeout=20):
+            if path == "/users/@me/guilds":
+                return [{"id": "9"}]
+            if path.endswith("/pins"):
+                return [{"id": "5", "author": {"bot": True},
+                         "reactions": [{"emoji": {"name": e}, "count": n} for e, n in counts.items()]}]
+            if path.endswith("/roles"):
+                return [{"id": str(i), "name": n} for i, n in enumerate(vb.REACTION_ROLES.values())]
+            if "/reactions/" in path:
+                reads.append(vb.urllib.parse.unquote(path.split("/reactions/")[1].split("?")[0]))
+            return []
+
+        lis = vb.DiscordListener("tok", Path(":memory:"), make_cfg(), [], api=api)
+        lis.sync_reaction_roles(store)
+        self.assertEqual(len(reads), len(vb.REACTION_ROLES))                       # allt vid start
+        reads.clear()
+        lis.sync_reaction_roles(store)
+        self.assertEqual(reads, [])
+        counts["👖"] = 2
+        lis.sync_reaction_roles(store)
+        self.assertEqual(reads, ["👖"])
 
     def test_prize_text(self):
         self.assertEqual(vb.prize_text({"giveaway_days": 30}), "1 månads VIP-medlemskap")

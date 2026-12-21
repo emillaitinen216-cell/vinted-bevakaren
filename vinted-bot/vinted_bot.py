@@ -123,6 +123,7 @@ DEFAULTS: dict = {
     "brand_topics": False,              # en flik per märke också: varje fynd kommer även där (utan ljud), och i Discord
     "brand_groups": {},                 # sällsynta märken som delar flik: märke -> flikens namn
     "clean_deal_topics": True,          # fynd-flikarna är bara för fynd: annat tas bort och hänvisas till General/Snack
+    "market_check": True,               # säljvärdet får inte vara högre än vad märket annonseras för just nu
     "auto_tune": True,                  # boten justerar varje sökings vinstgräns efter hur fynden säljs             # öppen flik där medlemmarna kan prata; false = ingen                # flikarna "👋 Välkommen" och "📖 Start här", som boten skriver och låser              # veckorapport på söndagar, i samma ämne som dagens bästa
 }
 
@@ -218,6 +219,7 @@ class BrandRule:
     min_price: float = 0.0
     skip: bool = False  # undantaget märke, t.ex. en billig sidolinje som annars skulle matcha
     exact: bool = False  # märket måste heta exakt så (t.ex. "Essentials", inte "Nike Sport Essentials")
+    base_resale: float | None = None  # resale i config.yaml; resale sänks om märket annonseras billigare just nu
 
 
 @dataclass
@@ -238,6 +240,7 @@ class Search:
     unisex: list[re.Pattern] = field(default_factory=list)
     exclude_exceptions: list[re.Pattern] = field(default_factory=list)
     hot: bool = False                   # toppmärke: körs en extra gång mitt i varvet
+    base_hot: bool | None = None        # hot i config.yaml; boten byter själv till det som säljs snabbast
     require: list[str] = field(default_factory=list)  # minst ett måste stå i titeln (t.ex. en skomodell)
 
     def rule_for(self, brand: str) -> BrandRule | None:
@@ -605,18 +608,11 @@ class VintedClient:
 # Värdering
 # --------------------------------------------------------------------------
 
-def evaluate(item: Item, search: Search, cfg: dict) -> tuple[Deal | None, str]:
-    """Returnerar (Deal, "ok") om annonsen är lönsam, annars (None, skäl)."""
-    rule = search.rule_for(item.brand)
-    if rule is None:
-        return None, f"märket '{item.brand or '?'}' bevakas inte här"
-    if rule.skip:
-        return None, f"märket '{item.brand}' är undantaget ({rule.label})"
-    if not rule.min_price <= item.price <= rule.max_price:
-        return None, f"pris {item.price:.0f} utanför {rule.min_price:.0f}–{rule.max_price:.0f}"
+def unwanted(item: Item, search: Search) -> str | None:
+    """Varför annonsen inte hör hemma i sökningen (ord i titeln, damplagg, storlek), eller None."""
     text = fold(item.title)
     if search.require and not any(r in squash(item.title) for r in search.require):
-        return None, "modellnamnet saknas i titeln"
+        return "modellnamnet saknas i titeln"
     def mentions(pattern: re.Pattern, text: str = text) -> bool:
         return any(not negated(text, m.start()) for m in pattern.finditer(text))
 
@@ -628,12 +624,27 @@ def evaluate(item: Item, search: Search, cfg: dict) -> tuple[Deal | None, str]:
         checked = exception.sub(" ", checked)
     for keyword, pattern in search.exclude:
         if mentions(pattern, checked):
-            return None, f"innehåller '{keyword}'"
+            return f"innehåller '{keyword}'"
     for keyword, pattern in search.womens:
         if mentions(pattern) and not for_men():
-            return None, f"damplagg ('{keyword}')"
+            return f"damplagg ('{keyword}')"
     if search.sizes and item.size and not search.sizes & set(words(item.size)):
-        return None, f"storlek {item.size}"
+        return f"storlek {item.size}"
+    return None
+
+
+def evaluate(item: Item, search: Search, cfg: dict) -> tuple[Deal | None, str]:
+    """Returnerar (Deal, "ok") om annonsen är lönsam, annars (None, skäl)."""
+    rule = search.rule_for(item.brand)
+    if rule is None:
+        return None, f"märket '{item.brand or '?'}' bevakas inte här"
+    if rule.skip:
+        return None, f"märket '{item.brand}' är undantaget ({rule.label})"
+    if not rule.min_price <= item.price <= rule.max_price:
+        return None, f"pris {item.price:.0f} utanför {rule.min_price:.0f}–{rule.max_price:.0f}"
+    if why := unwanted(item, search):
+        return None, why
+    text = fold(item.title)
 
     multiplier = cfg["condition_multipliers"].get(fold(item.condition), 1.0)
     bonuses = [(kw, amount) for kw, pattern, amount in search.premium if pattern.search(text)]
@@ -658,6 +669,16 @@ def evaluate(item: Item, search: Search, cfg: dict) -> tuple[Deal | None, str]:
             [hashtag(item.brand if rule is search.other_brands else rule.label)]
             + [hashtag(t) for t in search.tags]) if tag],
     ), "ok"
+
+
+def asking_prices(items: list[Item], search: Search) -> dict[str, tuple[float, int]]:
+    """Vad sökningens märken annonseras för: märke -> (medianpris, antal annonser)."""
+    prices: dict[str, list[float]] = {}
+    for item in items:
+        rule = search.rule_for(item.brand)
+        if rule and not rule.skip and not unwanted(item, search):
+            prices.setdefault(rule.label, []).append(item.price)
+    return {label: (statistics.median(ps), len(ps)) for label, ps in prices.items()}
 
 
 # --------------------------------------------------------------------------
@@ -985,6 +1006,9 @@ DISCORD_MEMBER_ROLE = "✅ Medlem"   # ges när man läst #guide och reagerat me
 GATE_EMOJI = "✅"
 VIP_COUNT_PREFIX = "💎 VIP-medlemmar"  # röstkanalen överst i Discord som visar antalet (ingen kan gå in i den)
 VIP_COUNT_LINE = re.compile(r"💎 \*\*Just nu [^*\n]* VIP-medlemmar\*\*")  # raden i #guide som boten håller aktuell
+
+
+GIVEAWAY_IN_GUIDE = re.compile(r",? och veckans giveaway i <#[^>]*>[^.\n]*\.")  # i #guide, tas bort efter den sista
 
 
 def vip_count_text(count) -> str:
@@ -2231,13 +2255,6 @@ class Store:
             "SUM(profit), COUNT(*) FROM sales s WHERE ts >= ? AND ts < ? GROUP BY user_id ORDER BY SUM(profit) DESC "
             "LIMIT ?", (since, until or 2 ** 62, limit)).fetchall()
 
-    def sell_speed(self, brand: str, since: int) -> float | None:
-        """Hur snabbt märkets fynd brukar säljas (median i sekunder), om minst 3 har sålts."""
-        rows = sorted(r[0] for r in self.db.execute(
-            "SELECT MIN(s.sold_after) FROM sent s WHERE s.status = 'SÅLD' AND s.sold_after IS NOT NULL AND s.ts >= ? "
-            "AND s.item_id IN (SELECT item_id FROM deals WHERE brand = ?) GROUP BY s.item_id", (since, brand)))
-        return rows[(len(rows) - 1) // 2] if len(rows) >= 3 else None
-
     MAX_FOLLOWS = 20  # per person
 
     def add_follow(self, user_id: int, item_id: int, title: str, price: float | None) -> None:
@@ -2293,13 +2310,23 @@ class Store:
             "FROM deals d WHERE d.ts >= ? GROUP BY d.item_id", (since,)).fetchall()
 
     def search_outcomes(self, search: str, since: int, until: int) -> tuple[int, int, float | None]:
-        """Sökningens fynd mellan since och until: (antal, sålda inom ett dygn, median till såld i sekunder)."""
-        items = [r[0] for r in self.db.execute("SELECT DISTINCT item_id FROM deals WHERE search = ? AND ts >= ? AND ts < ?",
-                                               (search, since, until))]
+        """Sökningens fynd mellan since och until: (antal, sålda inom ett dygn, median till såld i sekunder).
+        Annonser som säljaren tagit bort räknas inte – det går inte att veta om de såldes."""
+        items = [r[0] for r in self.db.execute(
+            "SELECT DISTINCT item_id FROM deals d WHERE search = ? AND ts >= ? AND ts < ? AND NOT EXISTS "
+            "(SELECT 1 FROM sent s WHERE s.item_id = d.item_id AND s.status = 'BORTTAGEN')", (search, since, until))]
         sold = sorted(r[0] for r in self.db.execute(
             f"SELECT MIN(sold_after) FROM sent WHERE status = 'SÅLD' AND sold_after IS NOT NULL AND sold_after <= 86400 "
             f"AND item_id IN ({','.join('?' * len(items))}) GROUP BY item_id", items)) if items else []
         return len(items), len(sold), (sold[(len(sold) - 1) // 2] if sold else None)
+
+    def fast_value(self, since: int, until: int, within_s: int = 7200, at_least: int = 3) -> list[str]:
+        """Sökningarna där mest vinst försvinner snabbt (sålt inom within_s), störst först."""
+        return [r[0] for r in self.db.execute(
+            "SELECT search FROM (SELECT d.search AS search, MAX(d.profit) AS profit FROM deals d WHERE d.ts >= ? AND d.ts < ? "
+            "AND EXISTS (SELECT 1 FROM sent s WHERE s.item_id = d.item_id AND s.status = 'SÅLD' AND s.sold_after <= ?) "
+            "GROUP BY d.search, d.item_id) GROUP BY search HAVING COUNT(*) >= ? ORDER BY SUM(profit) DESC",
+            (since, until, within_s, at_least))]
 
     MAX_WATCHES = 10  # per person
 
@@ -3099,7 +3126,8 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
                       "snabbast, mest och med störst vinst bland fynden här."]
     if cfg.get("auto_tune", True):
         lines += ["", "🎯 Boten lär sig: märken vars fynd blir liggande kräver större vinst, och märken där allt "
-                      "säljs på minuter får lite fler fynd. Det justeras av sig självt varje dygn."]
+                      "säljs på minuter får lite fler fynd och söks oftare. Det justeras av sig självt varje dygn.",
+                  "⚡ / 🐢 i ett fynd visar hur ofta liknande fynd har sålts inom ett dygn. 🐢 kommer utan ljud."]
     lines += ["", "<b>Märken som bevakas</b> (⚡ = söks extra ofta)"] + brands + [
         "",
         "<b>Bra att veta</b>",
@@ -3463,6 +3491,8 @@ class LegitListener:
                 store.remember_member(chat, joined)
                 if isinstance(joined, dict) and (store.join_request(joined.get("id")) or ("", "", ""))[2] == "väntar":
                     store.set_join_status(joined.get("id"), chat, "insläppt")  # släppt in direkt i Telegram
+                elif isinstance(joined, dict):
+                    self.joined_without_request(joined, msg.get("from") or {}, store)
             if isinstance(left := msg.get("left_chat_member"), dict):
                 store.forget_member(chat, left.get("id"))
         if addressee and self.username and addressee != self.username.lower():
@@ -3708,6 +3738,25 @@ class LegitListener:
             lines.append(f"{self.JOIN_ICONS.get(status, '•')} {when} – {self.mention(user_id, name)} ({status}){discount}{plan}")
         lines += ["", "⏳ väntar · ✅ insläppt · ❌ nekad · 👻 drog tillbaka ansökan", "Väntande med knappar: /ansokningar"]
         self.send_html(chat, "\n".join(lines)[:4096])
+
+    def joined_without_request(self, joined: dict, adder: dict, store: "Store") -> bool:
+        """Någon kom in i gruppen utan att ägaren godkänt en ansökan (t.ex. via en direktlänk): säg till ägaren."""
+        owner, user_id = self.owner(store), joined.get("id")
+        if not self.cfg.get("join_requests", True) or not owner or joined.get("is_bot") \
+                or owner in (str(user_id), str(adder.get("id"))):
+            return False
+        if (store.join_request(user_id) or ("", "", ""))[2] == "insläppt" or store.membership(user_id):
+            return False
+        name = escape(str(joined.get("first_name") or "Någon")[:60], quote=False)
+        how = "gick med via en direktlänk" if adder.get("id") in (None, user_id) else "lades till av en annan medlem"
+        try:
+            self.send_html(owner, f"<b>🔔 Ny medlem utan ansökan</b>\n{name} {how}.\n\n"
+                                  "Har du nyss godkänt ett köp i Discord är det troligen den personen. Annars: öppna gruppen › "
+                                  "Inbjudningslänkar och återkalla länken som använts.")
+        except (NotifyError, OSError) as e:
+            log.warning("Kunde inte säga till ägaren om en ny medlem (%s)", getattr(e, "status", type(e).__name__))
+            return False
+        return True
 
     def join_request(self, req: dict, store: "Store") -> None:
         """Någon har ansökt via länken: be om skärmdump på betalningen och säg till ägaren."""
@@ -4572,6 +4621,10 @@ class DiscordListener:
         self.vip_cache: dict = {}
         self.telegram: "LegitListener | None" = None  # för att skicka köp till ägaren i Telegram
         self.next_threads = 0.0
+        self.next_roles = 0.0
+        self.role_counts: dict[str, int] = {}  # reaktioner per emoji i #välj-roller vid förra kollen
+
+    ROLES_CHECK = 1800       # sekunder mellan kollarna av alla valda roller, även utan ändrat antal
 
     def run(self, until: float | None = None) -> None:
         store = Store(self.db_path)  # egen anslutning, eftersom lyssnaren har en egen tråd
@@ -5061,9 +5114,15 @@ class DiscordListener:
             return 0
         role_ids = {r.get("name"): str(r["id"]) for r in self.api(self.token, "GET", f"/guilds/{guild}/roles") or []}
         changes = 0
+        # Inlägget visar hur många som tryckt på varje emoji. Läs bara vilka det är när antalet ändrats (och alla en
+        # gång i halvtimmen) – annars säger Discord ifrån för att anropen är för många.
+        counts = {str((r.get("emoji") or {}).get("name")): int(r.get("count") or 0) for r in message.get("reactions") or []}
+        everything = not counts or time.monotonic() >= self.next_roles
+        if everything:
+            self.next_roles = time.monotonic() + self.ROLES_CHECK
         for emoji, name in REACTION_ROLES.items():
             role = role_ids.get(name)
-            if not role:
+            if not role or not (everything or self.role_counts.get(emoji) != counts.get(emoji, 0)):
                 continue
             users = self.api(self.token, "GET", f"/channels/{channel}/messages/{message['id']}/reactions/"
                                                 f"{urllib.parse.quote(emoji)}?limit=100") or []
@@ -5080,6 +5139,7 @@ class DiscordListener:
                     pass  # personen har lämnat servern
                 changes += 1
             store.set_setting(key, json.dumps(sorted(now)))
+            self.role_counts[emoji] = counts.get(emoji, 0)
         if changes:
             log.info("Discord: uppdaterade %d valda roller.", changes)
         return changes
@@ -5409,11 +5469,11 @@ class Bot:
     def notify(self, deal: Deal, topic: str | None = None) -> None:
         msg = deal_message(deal, self.cfg)
         msg.topic = topic
-        if self.store and deal.item.brand:
-            speed = self.store.sell_speed(deal.item.brand, int(time.time()) - 30 * 86400)
-            if speed is not None and speed <= 3600:  # bara när det verkligen går fort
-                at = next((i for i, line in enumerate(msg.lines) if line.startswith("🔎")), len(msg.lines))
-                msg.lines.insert(at, f"⚡ {deal.item.brand}-fynd brukar säljas {within(speed)} – var snabb")
+        line, slow = self.demand(deal.search)
+        if line:
+            at = next((i for i, text in enumerate(msg.lines) if text.startswith("🔎")), len(msg.lines))
+            msg.lines.insert(at, line)
+        msg.silent = msg.silent or slow  # det som sällan säljs kommer utan ljud, så att ljudet betyder något
         if not QUIET:
             print_message(msg)
         if self.dry_run:
@@ -5437,6 +5497,21 @@ class Bot:
             self.notify_watchers(deal, msg)
         except Exception as e:  # bevakningarna får aldrig stoppa sökningarna
             log.warning("Kunde inte skicka bevakningar (%s)", type(e).__name__)
+
+    def demand(self, search: str) -> tuple[str | None, bool]:
+        """Hur sökningens fynd har sålts den senaste månaden: (raden i fyndet, säljs det sällan?)."""
+        if not self.store:
+            return None, False
+        until = int(time.time()) - 86400  # fynd som hunnit få ett dygn på sig
+        deals, sold, median = self.store.search_outcomes(search, until - 30 * 86400, until)
+        if deals < 8:
+            return None, False
+        share = sold / deals
+        if share < 0.2:
+            return f"🐢 Säljs långsamt: {sold} av {deals} liknande fynd såldes inom ett dygn – pruta gärna", True
+        if share >= 0.5 and median is not None:
+            return f"⚡ Går fort: {round(share * 100)} % av liknande fynd såldes inom ett dygn, ofta {within(median)}", False
+        return f"📊 {round(share * 100)} % av liknande fynd såldes inom ett dygn", False
 
     def brand_of(self, deal: Deal) -> str | None:
         """Märkesfliken fyndet ska till också, om märkesflikarna är påslagna."""
@@ -5533,6 +5608,7 @@ class Bot:
         started = time.monotonic()  # tidsgränsen räknar även in fynd som skickas om
         self._cycle_started, self._inspect_off = started, False
         self.apply_tuning()
+        self.apply_market()
         self._pauses_left = self.block_pauses
         self._bargains_sent = 0
         for notifier in self.notifiers:
@@ -5614,7 +5690,10 @@ class Bot:
         """Tiden som blir över innan körningen slutar (i molnet lyssnar boten ändå på Telegram):
         toppmärkena (hot: true) söks igen och de privata bevakningarna kollas. Samma lugna tempo mot Vinted."""
         hot = [s for s in self.searches if s.hot]
-        if not self.spare_end or not hot or self.dry_run:
+        if not self.spare_end or self.dry_run:
+            return 0
+        self.measure_market()
+        if not hot:
             return 0
         rounds = found = 0
         while time.monotonic() + 30 < self.spare_end:
@@ -5633,6 +5712,56 @@ class Bot:
         if rounds:
             log.info("Sökte toppmärkena %d gånger till i den lediga tiden (%d fynd).", rounds, found)
         return found
+
+    MARKET_EVERY = 3 * 86400   # sekunder mellan mätningarna av en sökning
+    MARKET_MIN = 25            # så många annonser krävs för att lita på medianen
+    MARKET_FLOOR = 0.7         # säljvärdet sänks aldrig under så här stor del av config.yaml
+
+    def measure_market(self, limit: int = 2, now: float | None = None) -> list[str]:
+        """Kollar vad märkena annonseras för just nu, ett par sökningar per körning. Ligger säljvärdet i config.yaml
+        högre sänks det till annonspriset – annars lovar fynden större vinst än vad som går att få."""
+        if not self.store or self.dry_run or not self.cfg.get("market_check", True):
+            return []
+        now = time.time() if now is None else now
+        checked = lambda s: float(self.store.get_setting(f"market:ts:{s.name}") or 0)  # noqa: E731
+        due = sorted((s for s in self.searches if now - checked(s) >= self.MARKET_EVERY), key=checked)
+        done = []
+        for search in due[:limit]:
+            if self.spare_end and time.monotonic() + 30 >= self.spare_end:
+                break
+            self._pause()
+            try:
+                measured = asking_prices(self.client.fetch(search, 1, price_cap=False), search)
+            except Blocked:
+                raise
+            except FetchError:
+                self.store.set_setting(f"market:ts:{search.name}", str(int(now - self.MARKET_EVERY + 3600)))  # om en timme
+                continue
+            saved = json.loads(self.store.get_setting(f"market:{search.name}") or "{}")
+            for label, (median, count) in measured.items():
+                if count >= self.MARKET_MIN:  # jämna ut mot förra mätningen
+                    saved[label] = round((median + saved[label]) / 2 if label in saved else median)
+            self.store.set_setting(f"market:{search.name}", json.dumps(saved, ensure_ascii=False))
+            self.store.set_setting(f"market:ts:{search.name}", str(int(now)))
+            done.append(search.name)
+        if done:
+            self.apply_market()
+            lowered = sum(r.resale < r.base_resale for s in self.searches for r in s.all_rules())
+            log.info("Kollade annonspriserna för %d sökningar; %d säljvärden är sänkta just nu.", len(done), lowered)
+        return done
+
+    def apply_market(self) -> None:
+        """Säljvärdet = config.yaml, men aldrig högre än vad märket annonseras för just nu."""
+        for search in self.searches:
+            saved = {}
+            if self.store and self.cfg.get("market_check", True):
+                saved = json.loads(self.store.get_setting(f"market:{search.name}") or "{}")
+            for rule in search.all_rules():
+                if rule.base_resale is None:
+                    rule.base_resale = rule.resale
+                asking = saved.get(rule.label)
+                rule.resale = min(rule.base_resale, max(asking, self.MARKET_FLOOR * rule.base_resale)) if asking \
+                    else rule.base_resale
 
     def topic_names(self) -> list[str]:
         names = list(self.info_pages()) + [str(name) for name in self.cfg.get("topics") or {}]
@@ -6001,7 +6130,13 @@ class Bot:
         if not token or self.dry_run or not self.store or not self.cfg.get("giveaway", True):
             return None
         now = now or datetime.now(STOCKHOLM)
-        channel = self.discord_channel_id(token, str(self.cfg.get("discord_giveaway_channel") or "giveaway"))
+        name = str(self.cfg.get("discord_giveaway_channel") or "giveaway")
+        if not self.cfg.get("giveaway_new", True) and not self.store.get_setting("giveaway:message"):
+            self.remove_giveaway_from_guide(token)
+            return None  # den sista är dragen
+        channel = self.discord_channel_id(token, name)
+        if not channel and self.store.get_setting("giveaway:message"):
+            return self.cancel_giveaway()
         if not channel:
             if "giveaway" not in self._discord_missing:
                 self._discord_missing.add("giveaway")
@@ -6010,7 +6145,14 @@ class Bot:
         result = []
         message = self.store.get_setting("giveaway:message")
         if message and now.timestamp() >= float(self.store.get_setting("giveaway:ends") or 0):
-            result.append(self.draw_giveaway(token, channel, message))
+            try:
+                result.append(self.draw_giveaway(token, channel, message))
+            except NotifyError as e:
+                if e.status != 404:
+                    raise
+                # Kanalen eller inlägget är borttaget. Finns en ny kanal med samma namn är inlägget ändå borta.
+                self.store.set_setting("discord:channel:" + name, "")
+                return self.cancel_giveaway()
         if not self.store.get_setting("giveaway:message") and self.cfg.get("giveaway_new", True):
             try:
                 self.start_giveaway(token, channel, now)
@@ -6022,6 +6164,34 @@ class Bot:
         if result:
             log.info("Discord-giveaway: %s.", ", ".join(result))
         return ", ".join(result) or None
+
+    def cancel_giveaway(self) -> str:
+        """Kanalen eller inlägget är borttaget, så ingen kan dras: avsluta och säg till ägaren (en gång)."""
+        self.store.set_setting("giveaway:message", "")
+        log.info("Discord-giveaway: kanalen eller inlägget är borttaget – avslutad utan dragning.")
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        if tg and tg.fallback_chat:
+            try:
+                tg.send_private(tg.fallback_chat, Message("🎁 Giveawayen kunde inte dras", [
+                    "Kanalen #giveaway eller inlägget finns inte längre i Discord, så jag kan inte se vilka som var med.",
+                    "Ingen vinnare har dragits och ingen kod har skickats. Giveawayen är avslutad."], "", buttons=[]))
+            except Exception as e:
+                log.warning("Kunde inte säga till ägaren om giveawayen (%s)", type(e).__name__)
+        return "avslutad utan dragning"
+
+    def remove_giveaway_from_guide(self, token: str) -> bool:
+        """Den sista giveawayen är klar: ta bort den ur guiden i Discord, så att ingen letar efter den. En gång."""
+        if self.store.get_setting("giveaway:guide_done"):
+            return False
+        channel, changed = self.discord_channel_id(token, "guide"), False
+        for msg in (discord_api(token, "GET", f"/channels/{channel}/messages?limit=50") or []) if channel else []:
+            text = str(msg.get("content") or "")
+            new = GIVEAWAY_IN_GUIDE.sub(".", text)
+            if (msg.get("author") or {}).get("bot") and new != text:
+                discord_api(token, "PATCH", f"/channels/{channel}/messages/{msg['id']}", {"content": new})
+                changed = True
+        self.store.set_setting("giveaway:guide_done", "1")
+        return changed
 
     def start_giveaway(self, token: str, channel: str, now: datetime) -> str:
         draw = next_giveaway_draw(now)
@@ -6506,16 +6676,25 @@ class Bot:
                 except ValueError:
                     pass
             search.min_profit = round(search.base_min_profit * min(self.TUNE_MAX, max(self.TUNE_MIN, factor)))
+        chosen = json.loads(self.store.get_setting("tune:hot") or "[]") \
+            if self.store and self.cfg.get("auto_tune", True) else []
+        for search in self.searches:
+            if search.base_hot is None:
+                search.base_hot = search.hot
+            search.hot = search.name in chosen if chosen else search.base_hot
 
     def auto_tune(self, now: datetime | None = None) -> list[str]:
         """En gång per dygn: fynd som sällan säljs inom ett dygn höjer sökningens vinstgräns (färre, bättre fynd);
-        fynd som säljs på minuter sänker den lite (fler fynd i det som går åt). Bara sökningar med nog många fynd."""
+        fynd som säljs på minuter sänker den lite (fler fynd i det som går åt). En höjd gräns går tillbaka mot
+        config.yaml när fynden säljs bra igen, eller när den gett för få fynd för att säga något – annars fastnar
+        den i taket. Väljer också vilka sökningar som ska köras extra ofta: där mest vinst försvinner snabbt."""
         if not self.cfg.get("auto_tune", True) or self.dry_run or not self.store:
             return []
         now = now or datetime.now(STOCKHOLM)
-        if self.store.get_setting("tune:last") == now.date().isoformat():
+        today = now.date().isoformat() + ":v2"               # v2: gränsen kan gå tillbaka – räkna om direkt
+        if self.store.get_setting("tune:last") == today:
             return []
-        self.store.set_setting("tune:last", now.date().isoformat())
+        self.store.set_setting("tune:last", today)
         until = int(now.timestamp()) - 86400                 # fynd som hunnit få ett dygn på sig
         changed = []
         for search in self.searches:
@@ -6526,11 +6705,22 @@ class Bot:
                 new = min(self.TUNE_MAX, factor * 1.1)       # fynden blir liggande: kräv mer vinst
             elif sold >= 3 and sold / deals >= 0.6 and median is not None and median <= 1800:
                 new = max(self.TUNE_MIN, factor * 0.95)      # allt går åt på minuter: släpp fram lite fler
+                if factor > 1:
+                    new = min(new, max(1.0, factor * 0.9))
+            elif factor > 1 and (deals < 5 or sold / deals >= 0.35):
+                new = max(1.0, factor * 0.9)                 # säljs bra, eller för få fynd: tillbaka mot config.yaml
             else:
                 continue
             if abs(new - factor) > 1e-9:
                 self.store.set_setting(key, f"{new:.3f}")
                 changed.append(search.name)
+        slots = [s.name for s in self.searches if (s.hot if s.base_hot is None else s.base_hot)]
+        names = {s.name for s in self.searches}
+        fast = [n for n in self.store.fast_value(until - 14 * 86400, until) if n in names]
+        chosen = list(dict.fromkeys(fast + slots))[:len(slots)]  # lika många som i config.yaml – samma tempo
+        self.store.set_setting("tune:hot", json.dumps(chosen, ensure_ascii=False))
+        if chosen:
+            log.info("Söks extra ofta: %s", ", ".join(chosen))
         self.apply_tuning()
         if changed:
             log.info("Justerade vinstgränsen för %d sökningar efter hur fynden säljs: %s", len(changed), ", ".join(changed))
@@ -6724,8 +6914,40 @@ class Bot:
                              (self.check_subscriptions, "kortprenumerationerna")):
             try:
                 report()
-            except Exception:
+            except Exception as e:
                 log.exception("Kunde inte skicka %s", what)
+                self.job_result(what, e)
+            else:
+                self.job_result(what, None)
+
+    JOB_FAILS = 3   # körningar i rad som ett jobb får misslyckas innan ägaren får veta det
+
+    def job_result(self, what: str, error: Exception | None) -> None:
+        """Räknar fel i rad per jobb och säger till ägaren en gång när ett jobb slutat fungera."""
+        if not self.store or self.dry_run or not self.cfg.get("owner_alarms", True):
+            return
+        key = f"health:job:{what}"
+        fails = int(self.store.get_setting(key) or 0)
+        if error is None:
+            if not fails:
+                return
+            text = ("✅ Fungerar igen", [f"Jobbet \"{what}\" fungerar som vanligt igen."])
+            self.store.set_setting(key, "0")
+            tell = fails >= self.JOB_FAILS
+        else:
+            why = f"HTTP {error.status}" if isinstance(error, NotifyError) else type(error).__name__
+            text = ("🚨 Något i boten har slutat fungera", [
+                f"Jobbet \"{what}\" har misslyckats {fails + 1} gånger i rad ({why}).",
+                "Resten av boten fungerar som vanligt. Du får besked när det fungerar igen."])
+            self.store.set_setting(key, str(fails + 1))
+            tell = fails + 1 == self.JOB_FAILS
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        owner = tg and (tg.fallback_chat or (None if str(tg.chat_id).startswith("-") else str(tg.chat_id)))
+        if tell and owner:
+            try:
+                tg.send_private(owner, Message(*text, "", buttons=[]))
+            except Exception as e:
+                log.warning("Kunde inte skicka larmet till ägaren (%s)", getattr(e, "status", type(e).__name__))
 
     def run_forever(self) -> None:
         backoff = 0

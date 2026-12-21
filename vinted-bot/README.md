@@ -301,8 +301,8 @@ Moncler Maya för 1 200 kr – +750 kr i vinst!* (`wins_topic`).
 - `/sald 1200` som svar på ett fynd (eller `/sald 1200 400`: såld för, köpt för) räknar
   ut vinsten. `/topplista` visar månadens vinsttopplista, och den 1:a varje månad
   skickas förra månadens topplista.
-- Märken vars fynd brukar säljas inom en timme får raden *⚡ Moncler-fynd brukar säljas
-  inom 15 min – var snabb*.
+- I fynden står hur ofta liknande fynd har sålts, t.ex. *⚡ Går fort: 63 % av liknande fynd
+  såldes inom ett dygn, ofta inom 35 min*.
 
 **👀 /följ.** `/följ` + länk till en Vinted-annons (eller som svar på ett fynd) ger ett
 privat meddelande när priset sänks eller när annonsen blir såld. `/följer` visar
@@ -310,7 +310,21 @@ annonserna och `/avfölj 2` eller `/avfölj alla` slutar följa. Varje annons ko
 var halvtimme.
 
 **🎯 Självjustering.** En gång per dygn höjer boten vinstgränsen för sökningar vars fynd
-sällan säljs inom ett dygn, och sänker den lite där allt säljs på minuter (`auto_tune`).
+sällan säljs inom ett dygn, och sänker den lite där allt säljs på minuter (`auto_tune`). En
+höjd gräns går tillbaka när fynden säljs bra igen eller blev för få. Boten väljer också vilka
+sökningar som körs extra ofta: där mest vinst försvinner inom två timmar.
+
+**⚡ / 🐢 i fynden.** När en sökning har minst åtta fynd den senaste månaden står det i fyndet
+hur stor andel av liknande fynd som såldes inom ett dygn. Säljs färre än två av tio (🐢)
+kommer fyndet utan ljud.
+
+**💹 Säljvärdet kollas mot marknaden.** Boten mäter vad varje märke annonseras för, varje
+sökning var tredje dag. Är `resale` i `config.yaml` högre räknas vinsten på annonspriset i
+stället (`market_check`).
+
+**🚨 Larm när något slutar fungera.** Misslyckas ett av botens jobb tre körningar i rad får
+ägaren ett privat meddelande, och ett till när det fungerar igen. Ägaren får också veta när
+någon kommer in i gruppen utan en godkänd ansökan.
 
 **📊 Statistik.** En låst flik som boten uppdaterar varje dag: vilka märken bland
 gruppens fynd de senaste 30 dagarna som säljs snabbast, flest sålda, störst vinst per
@@ -413,7 +427,7 @@ skrivs privat till boten, bara för medlemmar i gruppen. Skrivs de i gruppen sva
 boten med en knapp till den privata chatten. Övriga kommandon (`/legit`, `/pris`,
 `/sald`, `/topplista`) skrivs i fliken General. Varje person kan ha 10 bevakningar.
 
-**⚡ Toppmärken söks oftare.** Sökningar med `hot: true` (Moncler, Canada Goose,
+**⚡ Toppmärken söks oftare.** Tills det finns statistik (se Självjustering) gäller sökningar med `hot: true` (Moncler, Canada Goose,
 Parajumpers, Stone Island, C.P. Company jackor, Arc'teryx jackor och Ralph Lauren
 tröjor) körs två gånger per varv. I molnet söks de dessutom igen i minuterna som blir
 över innan nästa körning, ungefär var 2–3:e minut, eftersom de bästa fynden säljs på

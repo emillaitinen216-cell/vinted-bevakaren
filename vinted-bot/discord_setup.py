@@ -141,7 +141,7 @@ GUIDE = [
     "\n".join([
         "## Discord – gratis och 💎 VIP",
         "**Gratis för alla:** prischeck i <#prischeck> och legitcheck i <#legit-check> (3 per dag), sålda fynd i "
-        "<#sålda-fynd>, snack, tips och vinster, och veckans giveaway i <#giveaway> där du kan vinna en månads VIP.",
+        "<#sålda-fynd>, snack, tips och vinster.",
         "**💎 VIP:** alla fynd live i <#vip-fynd> och en kanal per märke, obegränsad pris- och legitcheck, färdig "
         "annonstext i <#vip-säljhjälp>, marknadsrapport varje måndag – och Telegram-gruppen med allt ovan.",
         "🎟️ Bjud in 5 vänner som går med här, så får du VIP för **halva priset** (se <#bjud-in>).",
@@ -211,16 +211,6 @@ def layout(link: str) -> list[tuple[str, list[tuple[str, str, bool, str]]]]:
                 "får besked. Svaret kommer i tråden – håll koll på den i kanallistan.",
                 "",
                 "Vill du köpa VIP? Skriv **köp** i <#köp-vip> i stället.",
-            ])),
-            ("giveaway", "Veckans giveaway – vinn VIP", True, "\n".join([
-                "🎁 **Veckans giveaway**",
-                "",
-                "Varje vecka lottar vi ut VIP-medlemskap. Tryck 🎉 på veckans giveaway-inlägg här för att vara med.",
-                "📨 Varje vän du bjuder in till servern under veckan ger en extra lott.",
-                "⏰ Dragning söndagar kl. 20. Vinnaren får en kod privat av boten och skriver den när hen ansöker "
-                "till VIP-gruppen – då släpps hen in direkt.",
-                "",
-                "Gratis att vara med – inget köp krävs.",
             ])),
             ("välj-roller", "Reagera för att få roller", True, "\n".join(
                 ["🎭 **Välj dina roller** – tryck på emojin under det här meddelandet:", ""]
