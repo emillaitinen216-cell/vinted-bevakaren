@@ -184,6 +184,9 @@ weekly_report: true
 # själva när märkena ändras. false = inga infoflikar.
 info_topics: true
 
+# Låst flik med alla kommandon man kan skriva till boten, privat och i gruppen. false = ingen.
+commands_topic: "🤖 Kommandon"
+
 # Öppen flik där medlemmarna kan prata, fråga om äkthet och sälja till varandra. false = ingen.
 chat_topic: "💬 Snack"
 
@@ -253,8 +256,8 @@ deal_risk: true
 
 # Självjustering: en gång per dygn tittar boten på hur varje sökings fynd sålts de senaste
 # två veckorna. Blir fynden liggande höjs vinstgränsen 10 %, säljs allt på minuter sänks den
-# 5 %. Säljs de bra igen, eller blev det för få fynd, går en höjd gräns tillbaka 10 % om dagen.
-# Den hålls mellan 80 och 150 % av min_profit nedan. Boten väljer också vilka sökningar som körs
+# 5 %. Säljs de bra igen går en höjd gräns tillbaka 10 % om dagen, för märken med få fynd direkt.
+# Den hålls mellan 80 och 125 % av min_profit nedan. Boten väljer också vilka sökningar som körs
 # extra ofta: där mest vinst försvinner inom två timmar (lika många som har hot: true nedan, som
 # gäller tills det finns statistik). false = bara min_profit och hot gäller.
 auto_tune: true

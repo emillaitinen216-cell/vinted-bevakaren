@@ -3,7 +3,7 @@
 # 1. Skapa en tom server i Discord och bjud in din Discord-bot med rätten Administratör.
 # 2. Lägg botens token som hemligheten DISCORD_BOT_TOKEN (Settings › Secrets and variables › Actions).
 # 3. Actions › Bygg Discord-servern › Run workflow.
-# Går att köra igen: kanaler som redan finns lämnas orörda.
+# Går att köra igen: kanaler som redan finns lämnas kvar, och botens fästa inlägg uppdateras till de senaste texterna.
 name: Bygg Discord-servern
 
 on:

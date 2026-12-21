@@ -5,11 +5,13 @@ Kör den när du skapat en tom server och bjudit in din Discord-bot (med rätten
     DISCORD_BOT_TOKEN=... python discord_setup.py
 
 I GitHub körs den med knappen Actions › Bygg Discord-servern › Run workflow. Den går att köra
-igen: kanaler som redan finns lämnas som de är, och texter skrivs bara i nya kanaler.
+igen: kanaler som redan finns lämnas som de är, men botens egna fästa inlägg uppdateras till de
+senaste texterna (bara de som ändrats).
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -59,259 +61,257 @@ AUTOMOD = [
 ]
 
 
-def vip_text(link: str) -> str:
-    apply = f"👉 **Ansök här:** {link}" if link else "👉 Fråga en admin hur du går med."
-    return "\n".join([
-        "💎 **VIP – fynden direkt i mobilen**",
-        "",
-        "Vår bot söker igenom Vinted dygnet runt och skickar underprisade märkesplagg – Moncler, Stone Island, "
-        "Canada Goose, Ralph Lauren, jeans och mycket mer – till vår Telegram-grupp **inom några minuter** efter "
-        "att de lagts upp.",
-        "",
-        "✅ Fynd med uträknad vinst och kopierisk",
-        "✅ Egna bevakningar på vilket märke som helst",
-        "✅ Prischeck, legitcheck och resell-guide",
-        "✅ Topplista och vinster från andra medlemmar",
-        "",
-        "Se <#sålda-fynd> för vad medlemmarna hann köpa.",
-        "",
-        apply,
-        "💳 Eller köp direkt här i Discord: skriv **köp** i <#köp-vip>.",
-        "När du ansökt skriver boten till dig med pris och hur du betalar. Medlemskapet kostar – priset får du "
-        "innan du betalar något.",
-    ])
+MAX_EMBED, MAX_FIELD = 4096, 1024  # Discords gränser för texten i en ruta och i ett fält
 
 
-GUIDE = [
-    "\n".join([
-        "# 📖 VintedSnipes – guiden",
-        "**Underprisade märkesplagg från Vinted, direkt i mobilen.** En bot söker igenom Vinted dygnet runt och "
-        "skickar plagg som går att köpa billigt och sälja vidare med vinst – med pris, uträknad vinst och kopierisk.",
-        "",
-        vb.vip_count_text("–") + " i Telegram-gruppen – och fler blir det varje vecka.",
-        "",
-        "## Så funkar det",
-        "**1. Boten hittar fyndet.** 51 sökningar på herrkläder och skor, var tionde minut. Toppmärkena söks oftare.",
-        "**2. Du får det i Telegram.** I rätt flik, med vinsten räknad efter köparskydd och frakt.",
-        "**3. Du köper och säljer vidare.** Med legitcheck, prisförslag och en färdig annonstext.",
-        "",
-        "## Ett fynd ser ut så här (exempel)",
-        "> 🔥 **Moncler – 900 kr (≈ +1 100 kr)**",
-        "> Moncler Maya dunjacka herr L",
-        "> 💰 900 kr · 953 kr inkl. köparskydd + ~49 kr frakt",
-        "> 📈 Säljvärde ≈ 2 100 kr → vinst ≈ 1 100 kr",
-        "> 🟢 Låg kopierisk – 42 omdömen, 9 bilder",
-        "> [Öppna på Vinted] [🔍 Legitcheck] [🙋 Jag tar den] [📝 Säljtext]",
-        "",
-        "🟢🟡🔴 kopierisk · ⚠️ misstänkt lågt pris · ⚡ märket säljs snabbt · 📉 prissänkt · ❌ SÅLD när det är sålt",
-        "",
-        "## Fynden säljer",
-        "Två veckor i november–december: **~100 fynd per dygn**, **35 % sålda inom ett dygn**, hälften av de sålda "
-        "inom **~3 timmar**, **~350 kr** uppskattad vinst per fynd i snitt. Vinsten är en uppskattning, ingen garanti.",
-    ]),
-    "\n".join([
-        "## Telegram-gruppen",
-        "Fynden kommer i flikar efter plagg: **Dunjackor, Jackor, Jeans, Tröjor & skjortor, Skor**. Varje märke har "
-        "också en egen flik (utan ljud), så att du kan följa bara dina märken.",
-        "⭐ **Dagens bästa** – dygnets 5 bästa fynd kl. 20 och veckorapport på söndagar",
-        "💰 **Prischeck** – skriv ett plagg och få vad det kostar på Vinted",
-        "📊 **Statistik** – vilka märken som säljs snabbast och med störst vinst",
-        "📈 **Resell Guide** – köpa rätt, fota, sätta pris och sälja snabbt",
-        "🏆 **Vinster** – medlemmarnas vinster och månadens topplista",
-        "",
-        "## Märkena",
-        "**Dunjackor:** Moncler ⚡, Canada Goose ⚡, Parajumpers ⚡, Arc'teryx, Colmar, Moose Knuckles, Patagonia",
-        "**Jackor:** Stone Island ⚡, C.P. Company ⚡, Arc'teryx ⚡, Barbour, Burberry, Acne Studios, Fjällräven, Herno, "
-        "Hollister, J.Lindeberg, Maison Margiela, Patagonia, Ralph Lauren, Woolrich, vintage fårskinnsjackor",
-        "**Jeans:** Nudie Jeans, Diesel, Dondup, Evisu, Jacob Cohën, Levi's, Replay, Rock Revival, Tramarossa, "
-        "True Religion, bootcut och selvedge",
-        "**Tröjor & skjortor:** Ralph Lauren ⚡, Stone Island ⚡, Moncler, C.P. Company, Burberry, Acne Studios, Ami Paris, "
-        "Abercrombie & Fitch, Hollister, J.Lindeberg, Maison Margiela, Patagonia, Stüssy, Superdry",
-        "**Skor:** Maison Margiela, Valentino, Lanvin, Nike Shox",
-        "⚡ = söks extra ofta",
-        "",
-        "## Dina egna verktyg i Telegram",
-        "`/bevaka Moncler L` – ditt märke och din storlek, privat med ljud",
-        "`/bevaka Carhartt max 600` – vilket märke som helst, boten söker själv",
-        "`/bevaka Nudie allt max 200` – alla annonser upp till ett pris, inte bara bra fynd",
-        "`/följ` + länk – besked när priset sänks eller annonsen säljs",
-        "`/legit` + länk – riskbedömning av vilken annons som helst",
-        "`/pris Moncler Maya` – vad plagget kostar just nu",
-        "📝 **Säljtext** – färdig annonstext med prisförslag under varje fynd",
-    ]),
-    "\n".join([
-        "## Discord – gratis och 💎 VIP",
-        "**Gratis för alla:** prischeck i <#prischeck> och legitcheck i <#legit-check> (3 per dag), sålda fynd i "
-        "<#sålda-fynd>, snack, tips och vinster.",
-        "**💎 VIP:** alla fynd live i <#vip-fynd> och en kanal per märke, obegränsad pris- och legitcheck, färdig "
-        "annonstext i <#vip-säljhjälp>, marknadsrapport varje måndag – och Telegram-gruppen med allt ovan.",
-        "🎟️ Bjud in 5 vänner som går med här, så får du VIP för **halva priset** (se <#bjud-in>).",
-        "",
-        "## Pris",
-        "💎 **VIP kostar 150 kr** (Swish). Med en rabattkod från <#bjud-in> betalar du **75 kr**. "
-        "Exakt hur du betalar får du i tråden eller i ansökan.",
-        "",
-        "## Bli medlem",
-        "**Direkt här i Discord:** skriv **köp** i <#köp-vip>. Boten öppnar en privat tråd med pris och betalning, och "
-        "när betalningen är godkänd får du inbjudan till Telegram-gruppen där.",
-        "**Via Telegram:** ansökningslänken i <#vip-telegram>. Boten skriver till dig med pris och hur du betalar.",
-        "Har du en rabattkod (VIP50-…) skriver du den först.",
-        "",
-        "## Hjälp",
-        "🎫 Problem eller frågor? Skriv i <#support> – du får en privat ticket som bara du och ägaren ser.",
-        "",
-        "## Bra att veta",
-        "• Gör alltid en legitcheck och be om bilder på etiketter innan du köper.",
-        "• Betala alltid med **Köp nu** på Vinted – aldrig Swish eller länkar i chatten.",
-        "• Tryck 🙋 **Jag tar den** innan du köper, så att inte två köper samma plagg.",
-        "• Vinted rapporterar den som säljer minst 30 saker eller för minst 2 000 euro per år till Skatteverket.",
-        "",
-        "-# VintedSnipes är fristående och inte kopplat till Vinted. Vinsterna är uppskattningar, inga löften.",
-    ]),
-    "\n".join([
-        f"## ✅ {vb.GATE_MARK}",
-        f"Reagera med {vb.GATE_EMOJI} här under, så låses resten av servern upp inom en halv minut.",
-    ]),
-]
+def card(title: str, *text: str, fields: list[tuple] = (), color: int = vb.DISCORD_COLOR, footer: str = "") -> dict:
+    """En ruta (embed). fields: (rubrik, text) – eller (rubrik, text, True) för att ligga bredvid varandra."""
+    out: dict = {"title": title, "description": "\n".join(text), "color": color}
+    if fields:
+        out["fields"] = [{"name": f[0], "value": f[1], "inline": len(f) > 2 and bool(f[2])} for f in fields]
+    if footer:
+        out["footer"] = {"text": footer}
+    return out
 
 
-def layout(link: str) -> list[tuple[str, list[tuple[str, str, bool, str]]]]:
-    """[(kategori, [(kanal, ämnesrad, bara läsa, text som fästs)])]."""
+def message(*cards: dict, buttons: list[tuple[str, str]] = (), react: tuple = ()) -> dict:
+    """Ett fäst inlägg: en eller flera rutor, länkknappar (text, "#kanal" eller adress) och emojis att trycka på."""
+    return {"embeds": list(cards), "buttons": list(buttons), "react": list(react)}
+
+
+def payload_for(msg: dict, channels: dict[str, str], guild_id: str) -> dict:
+    """Inlägget som det skickas till Discord: <#kanalnamn> blir klickbara länkar och knapparna får sina adresser."""
+    text = json.dumps({"content": "", "embeds": msg["embeds"]}, ensure_ascii=False)
+    for name, cid in channels.items():
+        text = text.replace(f"<#{name}>", f"<#{cid}>")
+    out = json.loads(text)
+    buttons = []
+    for label, target in msg["buttons"]:
+        if target.startswith("#"):
+            target = f"https://discord.com/channels/{guild_id}/{channels[target[1:]]}" if target[1:] in channels else ""
+        if target:
+            buttons.append({"type": 2, "style": 5, "label": label, "url": target})
+    out["components"] = [{"type": 1, "components": buttons[i:i + 5]} for i in range(0, len(buttons), 5)]
+    out["flags"] = 0  # äldre inlägg skickades utan rutor (flagga 4) – den måste bort för att rutorna ska synas
+    return out
+
+
+def looks(msg: dict) -> tuple:
+    """Det som syns i ett inlägg – för att bara ändra inlägg som verkligen skiljer sig."""
+    s = lambda v: "\n".join(line.rstrip() for line in str(v or "").strip().splitlines())  # noqa: E731
+    return (s(msg.get("content")),
+            [(s(e.get("title")), s(e.get("description")), e.get("color"), s((e.get("footer") or {}).get("text")),
+              [(s(f.get("name")), s(f.get("value")), bool(f.get("inline"))) for f in e.get("fields") or []])
+             for e in msg.get("embeds") or []],
+            [(b.get("label"), b.get("url")) for row in msg.get("components") or [] for b in row.get("components") or []],
+            int(msg.get("flags") or 0) & 4)
+
+
+def vip_card(link: str) -> dict:
+    return message(card(
+        "💎 VIP – fynden direkt i mobilen",
+        "Boten söker igenom Vinted dygnet runt och skickar underprisade märkesplagg till vår Telegram-grupp, "
+        "**inom några minuter** efter att de lagts upp.",
+        color=vb.DISCORD_GOLD,
+        fields=[
+            ("Det här får du", "\n".join([
+                "• Fynd med uträknad vinst och kopierisk",
+                "• Egna bevakningar på vilket märke som helst",
+                "• Prischeck och legitcheck utan gräns",
+                "• Färdig annonstext när du ska sälja",
+                "• Alla fynd live här i Discord också"])),
+            ("Pris", "**150 kr**, eller **75 kr** med en kod från <#bjud-in>", True),
+            ("Vad har sålts?", "Se <#sålda-fynd>", True),
+            ("Så blir du medlem", "\n".join([
+                "**Här i Discord:** gå till <#köp-vip> och tryck på 💳",
+                "**I Telegram:** " + ("tryck på **Ansök i Telegram** här under" if link else "fråga en admin om länken")])),
+        ]), buttons=[("Köp VIP", "#köp-vip")] + ([("Ansök i Telegram", link)] if link else []))
+
+
+def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0) -> list[dict]:
+    """De fyra fästa inläggen i #guide. topics: flik -> {märke: söks extra ofta}, ur config.yaml.
+    Inga kanalknappar här: den som inte tryckt på ✅ än ser inte de andra kanalerna."""
+    looking = f"{searches} sökningar på herrkläder och skor" if searches else "Herrkläder och skor"
+    brands = [f"**{t}**\n" + ", ".join(n + (" ⚡" if hot else "") for n, hot in b.items()) for t, b in (topics or {}).items()]
+    return [
+        message(
+            card("📖 VintedSnipes – guiden",
+                 "**Underprisade märkesplagg från Vinted, direkt i mobilen.** En bot söker igenom Vinted dygnet runt och "
+                 "skickar plagg som går att köpa billigt och sälja vidare med vinst.",
+                 "",
+                 vb.vip_count_text("–") + " i Telegram-gruppen.",
+                 fields=[("1. Boten hittar fyndet", f"{looking}, ungefär var tionde minut. Toppmärkena söks oftare."),
+                         ("2. Du får det i Telegram", "I rätt flik, med vinsten räknad efter köparskydd och frakt."),
+                         ("3. Du köper och säljer vidare", "Med legitcheck, prisförslag och en färdig annonstext.")]),
+            card("🔥 Moncler – 900 kr (≈ +1 100 kr)",
+                 "*Exempel på hur ett fynd ser ut*", "Moncler Maya dunjacka herr L",
+                 fields=[("💰 Pris", "900 kr · 953 kr inkl. köparskydd + ~49 kr frakt"),
+                         ("📈 Vinst", "Säljvärde ≈ 2 100 kr → vinst ≈ 1 100 kr"),
+                         ("🟢 Kopierisk", "Låg – 42 omdömen, 9 bilder")],
+                 footer="🟢🟡🔴 kopierisk · ⚠️ misstänkt lågt pris · ⚡ säljs snabbt · 📉 prissänkt · ❌ sålt"),
+            card("📊 Fynden säljer",
+                 "Två veckor i december 2026:",
+                 fields=[("Fynd per dygn", "ca 110", True), ("Sålda", "44 %", True),
+                         ("Hälften av dem sålda inom", "ca 70 min", True)],
+                 footer="Hur fort plaggen såldes på Vinted efter att boten hittat dem. Ingen garanti för framtiden.")),
+        message(
+            card("📱 Telegram-gruppen",
+                 "Fynden kommer i flikar efter plagg, och varje märke har en egen flik utan ljud.",
+                 fields=[("⭐ Dagens bästa", "Dygnets fem bästa kl. 20, veckorapport på söndagar", True),
+                         ("💰 Prischeck", "Skriv ett plagg och få vad det kostar", True),
+                         ("📊 Statistik", "Vilka märken som säljs snabbast", True),
+                         ("🛍️ Eget bruk", "Klart under vanligt pris, till dig själv", True),
+                         ("📈 Resell Guide", "Köpa rätt, fota och sälja snabbt", True),
+                         ("🏆 Vinster", "Medlemmarnas vinster och topplistan", True)]),
+            card("🤖 Boten gör jobbet åt dig",
+                 "Allt sköts med knappar i den privata chatten med boten. Du behöver inte kunna några kommandon.",
+                 fields=[("🔔 Bevaka", "Ditt märke, din storlek, ditt maxpris. Fynden skickas privat till dig."),
+                         ("👀 Följ en annons", "Besked när priset sänks eller plagget säljs."),
+                         ("🔍 Legitcheck", "Riskbedömning av vilken annons som helst."),
+                         ("📝 Säljtext", "Färdig annonstext med prisförslag under varje fynd.")]),
+            *([card("🏷️ Märkena", "\n\n".join(brands)[:MAX_EMBED], footer="⚡ = söks extra ofta")] if brands else [])),
+        message(
+            card("💬 Gratis för alla",
+                 fields=[("Prischeck", "<#prischeck>, 3 per dag", True), ("Legitcheck", "<#legit-check>, 3 per dag", True),
+                         ("Sålda fynd", "<#sålda-fynd>", True)]),
+            card("💎 VIP – 150 kr",
+                 "Med en rabattkod från <#bjud-in> betalar du **75 kr**. Du betalar med Swish.",
+                 color=vb.DISCORD_GOLD,
+                 fields=[("Du får", "\n".join([
+                             "• Telegram-gruppen med allt ovan",
+                             "• Alla fynd live i <#vip-fynd> och en kanal per märke",
+                             "• Prischeck och legitcheck utan gräns",
+                             "• Annonstext i <#vip-säljhjälp> och marknadsrapport varje måndag"])),
+                         ("Köp här i Discord", "Tryck på 💳 i <#köp-vip>. Du får en privat tråd med pris och betalning, och "
+                                               "inbjudan till Telegram-gruppen när betalningen är godkänd."),
+                         ("Köp via Telegram", "Ansökningslänken finns i <#vip-telegram>. Har du en rabattkod (VIP50-…) "
+                                              "skriver du den först."),
+                         ("Halva priset", "Bjud in 5 vänner som går med här. Se <#bjud-in>.")]),
+            card("🎫 Hjälp och bra att veta",
+                 "Problem eller frågor? Tryck på 🎫 i <#support>, så får du en privat ticket.",
+                 "",
+                 "• Gör en legitcheck och be om bilder på etiketterna innan du köper.",
+                 "• Betala alltid med **Köp nu** på Vinted, aldrig med Swish eller länkar i chatten.",
+                 "• Tryck på 🙋 **Jag tar den** innan du köper, så att inte två köper samma plagg.",
+                 "• Vinted rapporterar den som säljer minst 30 saker eller för minst 2 000 euro per år till Skatteverket.",
+                 footer="VintedSnipes är fristående och inte kopplat till Vinted. Vinsterna är uppskattningar, inga löften.")),
+        message(
+            card(f"✅ {vb.GATE_MARK}",
+                 f"Tryck på {vb.GATE_EMOJI} här under, så låses resten av servern upp inom en halv minut."),
+            react=(vb.GATE_EMOJI,)),
+    ]
+
+
+def layout(link: str, pinned: list[dict] | None = None) -> list[tuple[str, list[tuple[str, str, bool, object]]]]:
+    """[(kategori, [(kanal, ämnesrad, bara läsa, inlägg som fästs: ett, en lista eller "")])]."""
     return [
         ("📌 INFO", [
-            ("guide", "Vad VintedSnipes är och vad vi erbjuder", True, GUIDE),
-            ("välkommen", "Börja här", True, "\n".join([
-                "👋 **Välkommen till communityn för resellers!**",
-                "",
-                "Här delar vi tips, legitchecks och vinster – och hjälper varandra att köpa billigt och sälja med "
-                "vinst på Vinted, Tradera och Sellpy.",
-                "",
-                "📖 Läs <#regler>",
-                "🔥 Se vad som sålts i <#sålda-fynd>",
-                "💎 Få fynden direkt i <#vip-telegram>",
-                "💬 Säg hej i <#snack>!",
-            ])),
-            ("regler", "Läs innan du skriver", True, "\n".join([
-                "📜 **Regler**",
-                "",
-                "1. Var schysst – inga påhopp, ingen spam.",
-                "2. Inga kopior eller fejkade plagg – varken att sälja eller tipsa om.",
-                "3. Betala alltid via Vinted eller plattformen du köper på – aldrig Swish till okända.",
-                "4. Ingen reklam för andra grupper eller servrar utan lov.",
-                "5. Handla på egen risk – kolla äktheten innan du köper.",
-                "",
-                "Bryter du mot reglerna kan du bli utkastad.",
-            ])),
-            ("vip-telegram", "Fynden direkt i mobilen", True, vip_text(link)),
-            ("support", "Behöver du hjälp? Skriv här så öppnas en privat ticket", False, "\n".join([
-                "🎫 **Support**",
-                "",
-                "Har du problem med en betalning, VIP, Telegram-gruppen eller något annat? **Skriv din fråga här.**",
-                "",
-                "Boten flyttar den direkt till en **privat tråd (ticket)** som bara du och ägaren ser, och ägaren "
-                "får besked. Svaret kommer i tråden – håll koll på den i kanallistan.",
-                "",
-                "Vill du köpa VIP? Skriv **köp** i <#köp-vip> i stället.",
-            ])),
-            ("välj-roller", "Reagera för att få roller", True, "\n".join(
-                ["🎭 **Välj dina roller** – tryck på emojin under det här meddelandet:", ""]
-                + [f"{emoji} – {role.split(' ', 1)[1]}" for emoji, role in vb.REACTION_ROLES.items()]
-                + ["", "Tryck igen för att ta bort rollen. Det kan ta upp till några minuter innan den kommer."])),
+            ("guide", "Vad VintedSnipes är och vad vi erbjuder", True, pinned or guide()),
+            ("välkommen", "Börja här", True, message(
+                card("👋 Välkommen till VintedSnipes",
+                     "Här hjälper vi varandra att köpa billigt och sälja med vinst på Vinted, Tradera och Sellpy.",
+                     fields=[("📜 Läs först", "<#regler>", True), ("🎭 Välj roller", "<#välj-roller>", True),
+                             ("💬 Säg hej", "<#snack>", True), ("🔥 Vad har sålts?", "<#sålda-fynd>", True),
+                             ("💰 Gratis prischeck", "<#prischeck>", True), ("🎫 Behöver du hjälp?", "<#support>", True)]),
+                buttons=[("Se VIP", "#vip-telegram"), ("Prischeck", "#prischeck"), ("Snacka", "#snack")])),
+            ("regler", "Läs innan du skriver", True, message(
+                card("📜 Regler",
+                     "**1.** Var schysst. Inga påhopp, ingen spam.",
+                     "**2.** Inga kopior, varken att sälja eller tipsa om.",
+                     "**3.** Betala alltid via Vinted eller plattformen du köper på, aldrig Swish till okända.",
+                     "**4.** Ingen reklam för andra grupper eller servrar utan lov.",
+                     "**5.** Du handlar på egen risk. Kolla äktheten innan du köper.",
+                     footer="Bryter du mot reglerna kan du bli utkastad."))),
+            ("vip-telegram", "Fynden direkt i mobilen", True, vip_card(link)),
+            ("support", "Behöver du hjälp? Skriv här så öppnas en privat ticket", False, message(
+                card("🎫 Support",
+                     f"**Tryck på {vb.TICKET_EMOJI} här under**, eller skriv din fråga i kanalen.",
+                     "",
+                     "Du får en **privat tråd (ticket)** som bara du och ägaren ser. Svaret kommer i tråden.",
+                     fields=[("Vill du köpa VIP?", "Gå till <#köp-vip> i stället.")]),
+                buttons=[("Köp VIP", "#köp-vip")], react=(vb.TICKET_EMOJI,))),
+            ("välj-roller", "Reagera för att få roller", True, message(
+                card("🎭 Välj dina roller",
+                     "Tryck på emojin under det här inlägget. Tryck igen för att ta bort rollen.",
+                     "",
+                     *[f"{emoji}  {role.split(' ', 1)[1]}" for emoji, role in vb.REACTION_ROLES.items()],
+                     footer="Det kan ta några minuter innan rollen kommer."),
+                react=tuple(vb.REACTION_ROLES))),
         ]),
         ("🔥 FYND", [
-            ("sålda-fynd", "Fynd som VIP-medlemmarna hann köpa", True, "\n".join([
-                "🔥 **Sålda fynd**",
-                "",
-                "Här lägger boten upp fynd som redan har sålts – så att du ser hur snabbt de bästa plaggen går och "
-                "vad det går att tjäna. Vill du få fynden *innan* de säljs: <#vip-telegram>.",
-            ])),
+            ("sålda-fynd", "Fynd som VIP-medlemmarna hann köpa", True, message(
+                card("🔥 Sålda fynd",
+                     "Fynd som redan har sålts, så att du ser hur snabbt de bästa plaggen går och vad det går att tjäna.",
+                     "",
+                     "Vill du få dem **innan** de säljs? Då är det <#vip-telegram> som gäller."),
+                buttons=[("Se VIP", "#vip-telegram")])),
         ]),
         ("💬 COMMUNITY", [
             ("snack", "Prata om allt som har med resell att göra", False, ""),
-            ("prischeck", "Skriv ett plagg – boten svarar vad det kostar på Vinted", False, "\n".join([
-                "💰 **Gratis prischeck**",
-                "",
-                "Skriv märke och modell här, t.ex. *Moncler Maya* eller *Stone Island tröja*, så svarar boten vad "
-                "det kostar på Vinted just nu: median, vanligt prisintervall och vad du bör sätta för att sälja snabbt.",
-                "",
-                "Du har 3 gratis prischeckar per dag. Obegränsat i <#vip-telegram>.",
-            ])),
-            ("bjud-in", "Bjud in 5 – få VIP för halva priset", False, "\n".join([
-                "📨 **Bjud in 5 vänner – få VIP för halva priset!**",
-                "",
-                "1. Högerklicka på servern (eller tryck på servernamnet) › **Bjud in folk** › kopiera din länk.",
-                "2. Skicka länken till kompisar som gillar att köpa och sälja kläder.",
-                "3. När 5 har gått med via *din* länk skickar boten en rabattkod till dig privat.",
-                "",
-                "Skriv vad som helst här för att se hur många du har bjudit in.",
-            ])),
-            ("legit-check", "Osäker på om något är äkta? Lägg upp bilder här", False, "\n".join([
-                "🔍 **Legit check**",
-                "",
-                "Klistra in en Vinted-länk så svarar boten med en riskbedömning: säljarens omdömen, bilderna, "
-                "varningsord och vad du ska be säljaren fota (3 gratis per dag, obegränsat i <#vip-telegram>).",
-                "",
-                "Har du köpt något? Lägg upp bilder på etiketter, tvättlapp, sömmar, dragkedja och logga, så hjälper "
-                "andra till.",
-            ])),
-            ("mina-vinster", "Visa vad du tjänat", False, "\n".join([
-                "🏆 **Mina vinster**",
-                "",
-                "Visa dina bästa resells: bild + vad du köpte och sålde för, t.ex. *Köpt 450, såld 1 200*.",
-            ])),
-            ("köp-sälj-byt", "Sälj och byt med varandra", False, "\n".join([
-                "🤝 **Köp, sälj & byt**",
-                "",
-                "Skriv vad du säljer eller letar efter, med bild, storlek och pris. Gör affärer på egen risk – "
-                "använd gärna Vinted så att ni har köparskydd.",
-            ])),
-            ("tips", "Tips om att köpa och sälja", False, "\n".join([
-                "💡 **Tips**",
-                "",
-                "Dela det du lärt dig: bra märken, prissättning, bilder, frakt och säsonger.",
-            ])),
+            ("prischeck", "Skriv ett plagg – boten svarar vad det kostar på Vinted", False, message(
+                card("💰 Gratis prischeck",
+                     "Skriv märke och modell här, t.ex. `Moncler Maya` eller `Stone Island tröja`.",
+                     fields=[("Du får", "Medianpris, vanligt prisintervall och vad du bör sätta för att sälja snabbt."),
+                             ("Gratis", "3 per dag", True), ("💎 VIP", "Utan gräns", True)]))),
+            ("bjud-in", "Bjud in 5 – få VIP för halva priset", False, message(
+                card("📨 Bjud in 5 vänner – VIP för halva priset",
+                     "**1.** Tryck på servernamnet, sedan **Bjud in folk**, och kopiera din länk.",
+                     "**2.** Skicka den till kompisar som gillar att köpa och sälja kläder.",
+                     "**3.** När 5 har gått med via *din* länk skickar boten en rabattkod till dig privat.",
+                     color=vb.DISCORD_GOLD,
+                     footer="Skriv vad som helst här för att se hur många du har bjudit in."))),
+            ("legit-check", "Osäker på om något är äkta? Lägg upp bilder här", False, message(
+                card("🔍 Legitcheck",
+                     "**Klistra in en Vinted-länk**, så svarar boten med en riskbedömning.",
+                     fields=[("Boten kollar", "Säljarens omdömen, bilderna, varningsord och vad du ska be säljaren fota."),
+                             ("Har du köpt något?", "Lägg upp bilder på etiketter, tvättlapp, sömmar, dragkedja och logga, "
+                                                    "så hjälper andra till."),
+                             ("Gratis", "3 per dag", True), ("💎 VIP", "Utan gräns", True)]))),
+            ("mina-vinster", "Visa vad du tjänat", False, message(
+                card("🏆 Mina vinster",
+                     "Visa dina bästa resells: en bild, och vad du köpte och sålde för.",
+                     "",
+                     "T.ex. *Köpt 450, såld 1 200*", color=vb.DISCORD_GOLD))),
+            ("köp-sälj-byt", "Sälj och byt med varandra", False, message(
+                card("🤝 Köp, sälj och byt",
+                     "Skriv vad du säljer eller letar efter, med bild, storlek och pris.",
+                     footer="Gör affärer på egen risk. Använd gärna Vinted, så att ni har köparskydd."))),
+            ("tips", "Tips om att köpa och sälja", False, message(
+                card("💡 Tips", "Dela det du lärt dig: bra märken, prissättning, bilder, frakt och säsonger."))),
         ]),
         ("💎 VIP", [
-            ("köp-vip", "Köp VIP här – skriv köp så öppnas en privat tråd", False, "\n".join([
-                "💳 **Köp VIP här i Discord**",
-                "",
-                "Skriv **köp** i den här kanalen, så öppnar boten en **privat tråd** som bara du och ägaren ser. "
-                "Där står priset och hur du betalar.",
-                "",
-                "1. Betala och skicka en **skärmdump** på betalningen i tråden.",
-                "2. När betalningen är godkänd får du en **inbjudan till Telegram-gruppen** i tråden – där kommer fynden.",
-                "3. Skriv **/discord** privat till Telegram-boten och klistra in koden i <#verifiera> för rollen 💎 VIP här.",
-                "",
-                "🎟️ Har du en rabattkod (VIP50-…)? Skriv den i tråden innan du betalar.",
-            ])),
-            ("verifiera", "VIP i Telegram? Koppla ditt Discord-konto här", False, "\n".join([
-                "💎 **Är du VIP i Telegram-gruppen?**",
-                "",
-                "1. Skriv **/discord** privat till Telegram-boten.",
-                "2. Klistra in koden du får (t.ex. `DC-K7Q2MX`) här.",
-                "3. Du får rollen **💎 VIP** och tillgång till <#vip-snack>.",
-                "",
-                "Koden tas bort direkt efter att du skickat den. Inte VIP än? Se <#vip-telegram>.",
-            ])),
-            ("vip-fynd", "Fynden live – samma som i Telegram-gruppen", "vip-ro", "\n".join([
-                "🔥 **VIP-fynd**",
-                "",
-                "Här kommer fynden direkt när boten hittar dem – med pris, uppskattad vinst och kopierisk. "
-                "Slå på aviseringar för kanalen (klockan uppe till höger) så missar du inget.",
-            ])),
-            ("vip-säljhjälp", "Klistra in en Vinted-länk – få en färdig annonstext", "vip", "\n".join([
-                "📝 **Säljhjälp**",
-                "",
-                "Klistra in länken till plagget du köpt, så gör boten en färdig annonstext med titel, beskrivning "
-                "och prisförslag. Ta egna bilder i dagsljus – kopiera inte säljarens.",
-                "",
-                "Prischeck och legitcheck är dessutom obegränsade för dig som är 💎 VIP.",
-            ])),
-            ("vip-snack", "Bara för VIP-medlemmar", "vip", "\n".join([
-                "💎 **Välkommen till VIP-snacket!**",
-                "",
-                "Här pratar VIP-medlemmarna fynd, strategier och vad som säljer just nu.",
-            ])),
+            ("köp-vip", "Köp VIP här – skriv köp så öppnas en privat tråd", False, message(
+                card("💳 Köp VIP",
+                     f"**Tryck på {vb.BUY_EMOJI} här under**, eller skriv `köp` i kanalen.",
+                     "",
+                     "Du får en **privat tråd** som bara du och ägaren ser, med pris och hur du betalar.",
+                     color=vb.DISCORD_GOLD,
+                     fields=[("1. Betala", "Skicka en skärmdump på betalningen i tråden."),
+                             ("2. Gå med", "När betalningen är godkänd får du inbjudan till Telegram-gruppen i tråden."),
+                             ("3. Få rollen 💎 VIP här", "Skriv `/discord` till Telegram-boten (eller tryck på **⚙️ Mer** › "
+                                                         "**💎 Koppla Discord**) och klistra in koden i <#verifiera>.")],
+                     footer="🎟️ Har du en rabattkod (VIP50-…)? Skriv den i tråden innan du betalar."),
+                react=(vb.BUY_EMOJI,))),
+            ("verifiera", "VIP i Telegram? Koppla ditt Discord-konto här", False, message(
+                card("💎 Koppla ditt VIP",
+                     "**1.** Öppna den privata chatten med Telegram-boten och skriv `/discord` (eller tryck på **⚙️ Mer** › "
+                     "**💎 Koppla Discord**).",
+                     "**2.** Klistra in koden du får här, t.ex. `DC-K7Q2MX`.",
+                     "**3.** Du får rollen **💎 VIP** och ser VIP-kanalerna.",
+                     color=vb.DISCORD_GOLD, footer="Koden tas bort direkt efter att du skickat den."),
+                buttons=[("Inte VIP än?", "#vip-telegram")])),
+            ("vip-fynd", "Fynden live – samma som i Telegram-gruppen", "vip-ro", message(
+                card("🔥 VIP-fynd",
+                     "Fynden direkt när boten hittar dem, med pris, uppskattad vinst och kopierisk.",
+                     color=vb.DISCORD_GOLD, footer="Slå på aviseringar för kanalen, så missar du inget."))),
+            ("vip-säljhjälp", "Klistra in en Vinted-länk – få en färdig annonstext", "vip", message(
+                card("📝 Säljhjälp",
+                     "**Klistra in länken till plagget du köpt**, så får du en färdig annonstext med titel, beskrivning "
+                     "och prisförslag.",
+                     color=vb.DISCORD_GOLD, footer="Ta egna bilder i dagsljus. Kopiera inte säljarens."))),
+            ("vip-snack", "Bara för VIP-medlemmar", "vip", message(
+                card("💎 VIP-snack", "Här pratar VIP-medlemmarna fynd, strategier och vad som säljer just nu.",
+                     color=vb.DISCORD_GOLD))),
         ]),
     ]
 
@@ -332,9 +332,9 @@ def brand_categories(brands: list[str]) -> list[tuple[str, list[tuple[str, str, 
 
 
 def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause: float = 1.0,
-          brands: list[str] = (), lock: bool = True) -> list[str]:
+          brands: list[str] = (), lock: bool = True, pinned: list[dict] | None = None) -> list[str]:
     """Skapar det som saknas. Returnerar namnen på kanalerna som skapades. brands: en VIP-kanal per märke
-    (märkeskanaler för märken som inte längre bevakas tas bort)."""
+    (märkeskanaler för märken som inte längre bevakas tas bort). pinned: inläggen i #guide, se guide()."""
     raw_api = api
 
     def api(*args, **kwargs):  # lugnt tempo – Discord begränsar hur snabbt kanaler får skapas
@@ -353,14 +353,16 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
     channels = {c["name"]: str(c["id"]) for c in existing if c.get("type") == 0}
     parents = {c["name"]: str(c.get("parent_id") or "") for c in existing if c.get("type") == 0}
     created: list[str] = []
-    texts: list[tuple[str, str]] = []
+    texts: list[tuple[str, list[dict]]] = []
     by_brand = brand_categories(list(brands)) if brands else []
     brand_home = {row[0]: category for category, rows in by_brand for row in rows}  # märkeskanal -> kategori
-    for position, (category, rows) in enumerate(layout(link) + by_brand):
+    for position, (category, rows) in enumerate(layout(link, pinned) + by_brand):
         if category not in categories:
             categories[category] = str(api(token, "POST", f"/guilds/{guild_id}/channels",
                                            {"name": category, "type": 4, "position": position})["id"])
         for name, topic, read_only, text in rows:
+            if text:
+                texts.append((name, text if isinstance(text, list) else [text]))  # en lista = flera inlägg (#guide)
             if name in channels:
                 if brand_home.get(name) == category and parents.get(name) != categories[category]:
                     # märket har bytt kategori (t.ex. när märkena delas upp i A–L och M–Ö)
@@ -376,25 +378,11 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
                 payload["permission_overwrites"] = [{"id": guild_id, "type": 0, "deny": str(READ_ONLY)}]
             channels[name] = str(api(token, "POST", f"/guilds/{guild_id}/channels", payload)["id"])
             created.append(name)
-            if text:
-                texts.append((name, text))
-    for name, text in texts:  # efter att alla kanaler finns, så att länkarna mellan dem fungerar
-        for body in (text if isinstance(text, list) else [text]):  # en lista = flera meddelanden (t.ex. #guide)
-            for other, cid in channels.items():
-                body = body.replace(f"<#{other}>", f"<#{cid}>")
-            msg = api(token, "POST", f"/channels/{channels[name]}/messages",
-                      {"content": body[:2000], "flags": 4})  # 4 = utan förhandsvisning av länkar
-            try:
-                api(token, "PUT", f"/channels/{channels[name]}/pins/{msg['id']}")
-            except vb.NotifyError:
-                pass  # fästa är bara en bonus
-        if name == "välj-roller":  # boten reagerar först, så att man bara behöver trycka
-            for emoji in vb.REACTION_ROLES:
-                try:
-                    api(token, "PUT", f"/channels/{channels[name]}/messages/{msg['id']}/reactions/"
-                                      f"{urllib.parse.quote(emoji)}/@me")
-                except vb.NotifyError:
-                    pass
+    me = str((api(token, "GET", "/users/@me") or {}).get("id") or "")
+    updated = [name for name, posts in texts  # efter att alla kanaler finns, så att länkarna mellan dem fungerar
+               if refresh_posts(token, guild_id, name, posts, channels, me, api) and name not in created]
+    if updated:
+        print(f"Uppdaterade de fästa inläggen i {len(updated)} kanaler: {', '.join(updated)}.")
     remove_old_brand_channels(token, guild_id, existing, by_brand, api)
     if not any(str(c.get("name") or "").startswith(vb.VIP_COUNT_PREFIX) for c in existing):
         # Röstkanal överst i INFO som boten döper om till "💎 VIP-medlemmar: 23" – alla ser den, ingen kan gå in.
@@ -402,10 +390,8 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
             "name": f"{vb.VIP_COUNT_PREFIX}: –", "type": 2, "parent_id": categories["📌 INFO"], "position": 0,
             "permission_overwrites": [{"id": guild_id, "type": 0, "allow": str(VIEW), "deny": str(CONNECT)}]})
         created.append(f"{vb.VIP_COUNT_PREFIX} (räknare)")
-    if "guide" in channels:
-        refresh_guide(token, channels, api)
-        if lock:
-            lock_server(token, guild_id, channels["guide"], api)
+    if "guide" in channels and lock:
+        lock_server(token, guild_id, channels["guide"], api)
     no_member_threads(token, guild_id, api)
     automod(token, guild_id, api)
     return created
@@ -426,30 +412,40 @@ def no_member_threads(token: str, guild_id: str, api) -> list[str]:
     return changed
 
 
-def refresh_guide(token: str, channels: dict[str, str], api) -> None:
-    """Håller de fästa meddelandena i #guide likadana som GUIDE (t.ex. nytt pris), och ✅ under det sista."""
-    channel = channels["guide"]
-    pins = sorted((m for m in api(token, "GET", f"/channels/{channel}/pins") or [] if (m.get("author") or {}).get("bot")),
-                  key=lambda m: int(m["id"]))
-    gate = None
-    for n, text in enumerate(GUIDE):
-        for other, cid in channels.items():
-            text = text.replace(f"<#{other}>", f"<#{cid}>")
-        if n < len(pins):
-            msg = pins[n]
-            if (have := vb.VIP_COUNT_LINE.search(str(msg.get("content") or ""))):
-                text = vb.VIP_COUNT_LINE.sub(have.group(0), text, count=1)  # behåll siffran som boten satt
-            if str(msg.get("content") or "") != text[:2000]:
-                api(token, "PATCH", f"/channels/{channel}/messages/{msg['id']}", {"content": text[:2000]})
+def refresh_posts(token: str, guild_id: str, name: str, posts: list[dict], channels: dict[str, str], me: str, api) -> bool:
+    """Håller botens fästa inlägg i en kanal likadana som texterna här: ändrar det som skiljer sig, skriver och fäster
+    det som saknas och ser till att emojin att trycka på finns. Andras fästa inlägg rörs aldrig."""
+    channel, changed = channels[name], False
+    ours = [m for m in api(token, "GET", f"/channels/{channel}/pins") or []
+            if (m.get("author") or {}).get("bot") and (not me or str(m["author"].get("id") or me) == me)]
+    ours.sort(key=lambda m: int(m["id"]))  # äldst först: det fasta inlägget skrevs när kanalen skapades
+    for n, post in enumerate(posts):
+        payload = payload_for(post, channels, guild_id)
+        msg = ours[n] if n < len(ours) else None
+        if msg:
+            if (have := vb.VIP_COUNT_LINE.search(vb.discord_text(msg))):  # behåll siffran som boten satt
+                for e in payload["embeds"]:
+                    e["description"] = vb.VIP_COUNT_LINE.sub(have.group(0), e["description"], count=1)
+            if looks(msg) != looks(payload):
+                api(token, "PATCH", f"/channels/{channel}/messages/{msg['id']}", payload)
+                changed = True
         else:
-            msg = api(token, "POST", f"/channels/{channel}/messages", {"content": text[:2000], "flags": 4})
+            msg = api(token, "POST", f"/channels/{channel}/messages", payload)
+            changed = True
             try:
                 api(token, "PUT", f"/channels/{channel}/pins/{msg['id']}")
             except vb.NotifyError:
-                pass
-        gate = msg
-    if gate and not any(r.get("me") for r in gate.get("reactions") or []):
-        api(token, "PUT", f"/channels/{channel}/messages/{gate['id']}/reactions/{urllib.parse.quote(vb.GATE_EMOJI)}/@me")
+                pass  # fästa är bara en bonus
+        if post["react"]:  # boten reagerar först, så att man bara behöver trycka
+            full = api(token, "GET", f"/channels/{channel}/messages/{msg['id']}") or {}  # fästa-listan saknar reaktioner
+            mine = {(r.get("emoji") or {}).get("name") for r in full.get("reactions") or [] if r.get("me")}
+            for emoji in post["react"]:
+                if emoji not in mine:
+                    try:
+                        api(token, "PUT", f"/channels/{channel}/messages/{msg['id']}/reactions/{urllib.parse.quote(emoji)}/@me")
+                    except vb.NotifyError:
+                        pass
+    return changed
 
 
 def lock_server(token: str, guild_id: str, guide: str, api) -> bool:
@@ -615,7 +611,8 @@ def main(argv: list[str] | None = None) -> int:
     link = os.environ.get("JOIN_LINK", "").strip() or join_link(Path(args.db))
     cfg, searches = vb.load_config(vb.HERE / "config.yaml")
     try:
-        created = build(token, os.environ.get("DISCORD_GUILD_ID") or None, link, brands=vb.brand_topics(searches, cfg))
+        created = build(token, os.environ.get("DISCORD_GUILD_ID") or None, link, brands=vb.brand_topics(searches, cfg),
+                        pinned=guide(vb.brands_by_topic(searches, cfg), len(searches)))
     except vb.NotifyError as e:
         hint = {401: "Fel token – kopiera en ny under Bot › Reset Token.",
                 403: "Boten saknar rättigheter – bjud in den med rätten Administratör.",

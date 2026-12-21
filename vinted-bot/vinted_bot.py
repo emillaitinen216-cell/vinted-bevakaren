@@ -101,6 +101,7 @@ DEFAULTS: dict = {
     "summary_topic": "⭐ Dagens bästa",
     "weekly_report": True,
     "info_topics": True,
+    "commands_topic": "🤖 Kommandon",
     "chat_topic": "💬 Snack",
     "stats_topic": "📊 Statistik",
     "price_topic": "💰 Prischeck",
@@ -742,8 +743,8 @@ def bargain_text(cfg: dict) -> str:
         "Här kommer plagg från gruppens märken som ligger <b>minst " + f"{round((1 - share) * 100)} %" + " under</b> vad "
         "de brukar säljas för – men inte tillräckligt billiga för att sälja vidare med vinst.",
         "",
-        "Perfekt om du vill <b>köpa till dig själv</b>. Fynden kommer utan ljud. Vill du ha ljud för ett märke: "
-        "<code>/bevaka Moncler L</code> privat till boten.",
+        "Perfekt om du vill <b>köpa till dig själv</b>. Fynden kommer utan ljud. Har du en bevakning med maxpris "
+        "får du dem också privat, med ljud – tryck på knappen här under.",
         "",
         "Kolla alltid äktheten (🔍 Legitcheck) och köp med <b>Köp nu</b> på Vinted.",
     ])
@@ -1020,6 +1021,7 @@ def vip_count_text(count) -> str:
     return f"💎 **Just nu {count} VIP-medlemmar**"
 GATE_MARK = "Har du läst guiden?"  # det fästa meddelandet i #guide som man reagerar på
 # Roller man väljer själv genom att reagera i #välj-roller: emoji -> roll.
+BUY_EMOJI, TICKET_EMOJI = "💳", "🎫"  # tryck på dem i #köp-vip och #support i stället för att skriva
 REACTION_ROLES = {
     "🌱": "🌱 Nybörjare", "🔁": "🔁 Reseller", "🏆": "🏆 Proffs",
     "🧥": "🧥 Jackor & dun", "👖": "👖 Jeans", "👟": "👟 Skor", "⌚": "⌚ Accessoarer", "🔖": "🔖 Vintage",
@@ -1197,7 +1199,8 @@ class TelegramNotifier:
         if self.store:
             self._remove_old_topics(set(topics))
 
-    def post_info(self, pages: dict[str, str], locked: set[str] | None = None) -> None:
+    def post_info(self, pages: dict[str, str], locked: set[str] | None = None,
+                  buttons: dict[str, list] | None = None) -> None:
         """Skriver flikarnas infotext (en gång och fäst; låst om fliken finns i locked, None = alla).
         Ändras texten redigeras inlägget."""
         if not self.store or not self._forum:
@@ -1208,11 +1211,14 @@ class TelegramNotifier:
             if not thread:
                 continue
             key = f"info:{chat}:{topic}"
-            digest = hashlib.sha1(html.encode("utf-8")).hexdigest()[:12]
+            rows = (buttons or {}).get(topic) or []
+            digest = hashlib.sha1((html + (json.dumps(rows) if rows else "")).encode("utf-8")).hexdigest()[:12]
             saved = (self.store.get_setting(key) or "").split(":")
             if len(saved) == 2 and saved[1] == digest:
                 continue  # redan skickad, oförändrad
             body = {"text": html[:4096], "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
+            if rows:
+                body["reply_markup"] = {"inline_keyboard": rows}
             if len(saved) == 2 and saved[0].isdigit():
                 try:
                     http_post_json(f"{self.api}/editMessageText", {"chat_id": chat, "message_id": int(saved[0]), **body})
@@ -1236,6 +1242,37 @@ class TelegramNotifier:
                 except (NotifyError, OSError, ValueError, http.client.HTTPException):
                     pass
             log.info("Telegram: skrev infotexten i ämnet '%s'.", topic)
+
+    def set_icons(self, icons: dict[str, str]) -> int:
+        """Riktiga ikoner på flikarna i stället för en färgad bubbla med emojin i namnet: "💰 Prischeck" får ikonen 💰
+        och heter Prischeck. En gång per flik. Telegram har en bestämd uppsättning ikoner – finns den inte lämnas fliken."""
+        if not self.store or not self._forum:
+            return 0
+        chat = str(self.chat_id)
+        todo = [(topic, icon, thread) for topic, icon in icons.items()
+                if (thread := self.store.get_setting(f"topic:{chat}:{topic}"))
+                and self.store.get_setting(f"topicicon:{chat}:{topic}") != f"{thread}:{icon}"]
+        if not todo:
+            return 0
+        done = 0
+        try:
+            stickers = (http_post_json(f"{self.api}/getForumTopicIconStickers", {}) or {}).get("result") or []
+            ids = {str(x.get("emoji") or "").replace("\ufe0f", ""): str(x.get("custom_emoji_id") or "") for x in stickers}
+            if not ids:
+                return 0
+            for topic, icon, thread in todo:
+                if emoji_id := next((ids[i] for i in icon.replace("\ufe0f", "").split() if ids.get(i)), None):
+                    http_post_json(f"{self.api}/editForumTopic", {
+                        "chat_id": chat, "message_thread_id": int(thread), "icon_custom_emoji_id": emoji_id,
+                        "name": re.sub(r"^\W+\s", "", topic)[:128]})
+                    done += 1
+                self.store.set_setting(f"topicicon:{chat}:{topic}", f"{thread}:{icon}")
+        except (NotifyError, OSError, ValueError, http.client.HTTPException) as e:
+            log.warning("Telegram: kunde inte sätta ikoner på flikarna (%s)",
+                        e.description if isinstance(e, NotifyError) and not QUIET else type(e).__name__)
+        if done:
+            log.info("Telegram: satte ikoner på %d flikar.", done)
+        return done
 
     def _remove_old_topics(self, keep: set[str]) -> None:
         prefix = f"topic:{self.chat_id}:"
@@ -1454,11 +1491,70 @@ def rights_hint(description: str, url: str) -> Message:
     ], url)
 
 
+DISCORD_COLOR, DISCORD_GOLD = 0x4DF285, 0xF1C40F  # samma gröna som i videorna, guld för VIP
+DISCORD_FOOTER = "VintedSnipes"
+_EMBED_COLORS = {"❌": 0xE74C3C, "⚠️": 0xE67E22, "📉": 0x3498DB, "🏆": DISCORD_GOLD}
+_EMBED_FIELDS = {"💰": "💰 Pris", "📈": "📈 Säljvärde och vinst", "📏": "📏 Storlek och skick"}
+
+
 def discord_embed(msg: Message) -> dict:
-    embed = {"title": msg.title[:256], "url": msg.url, "description": "\n".join(msg.lines)[:4000], "color": 0x09B1BA}
+    """Ett inlägg i Discord: färg efter sort, och för fynd pris, vinst och storlek i egna rutor."""
+    lines, fields = list(msg.lines), []
+    if msg.item_id:
+        rest = []
+        for line in lines:
+            icon, _, value = line.partition(" ")
+            if icon in _EMBED_FIELDS and value:
+                fields.append({"name": _EMBED_FIELDS[icon], "value": value[:1024], "inline": icon == "📏"})
+            elif icon not in ("🏷", "🔎"):  # hashtaggar och sökningens namn säger inget i Discord
+                rest.append(line)
+        lines = rest
+    embed: dict = {"title": msg.title[:256], "description": "\n".join(lines)[:4000],
+                   "color": next((c for icon, c in _EMBED_COLORS.items() if msg.title.startswith(icon)), DISCORD_COLOR),
+                   "footer": {"text": DISCORD_FOOTER}, "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    if msg.url:
+        embed["url"] = msg.url
+    if fields:
+        embed["fields"] = fields
     if msg.photo:
         embed["image"] = {"url": msg.photo}
     return embed
+
+
+def discord_payload(msg: Message) -> dict:
+    """Inlägget när boten själv skickar det (inte via webhook): fynd får också knappen Öppna på Vinted."""
+    payload: dict = {"embeds": [discord_embed(msg)]}
+    if msg.item_id and msg.url:
+        payload["components"] = [{"type": 1, "components": [
+            {"type": 2, "style": 5, "label": "Öppna på Vinted", "url": msg.url}]}]
+    return payload
+
+
+def discord_text(message: dict) -> str:
+    """All text i ett Discord-meddelande – både vanlig text och rutorna (embeds)."""
+    parts = [str(message.get("content") or "")]
+    for e in message.get("embeds") or []:
+        parts += [str(e.get("title") or ""), str(e.get("description") or "")]
+        parts += [f"{f.get('name')}\n{f.get('value')}" for f in e.get("fields") or []]
+    return "\n".join(x for x in parts if x)
+
+
+def discord_edited(message: dict, change) -> dict | None:
+    """Det som ska skickas för att ändra texten i ett meddelande (change: text -> ny text), eller None om inget ändras."""
+    payload: dict = {}
+    content = str(message.get("content") or "")
+    if (new := change(content)) != content:
+        payload["content"] = new
+    embeds = [{k: e[k] for k in ("title", "url", "description", "color", "fields", "footer", "image", "timestamp") if e.get(k)}
+              for e in message.get("embeds") or []]
+    changed = False
+    for e in embeds:
+        text = str(e.get("description") or "")
+        if (new := change(text)) != text:
+            e["description"], changed = new, True
+    if changed:
+        payload["embeds"] = embeds
+    return payload or None
 
 
 class DiscordNotifier:
@@ -2854,6 +2950,149 @@ def covered_by_group(query: str, searches: list[Search]) -> bool:
                and (not s.require or any(k in q for k in s.require)) for s in searches)
 
 
+# Alla kommandon på ett ställe: menyn i Telegram, /hjalp och fliken 🤖 Kommandon byggs av den här listan.
+# (kommando i menyn, så som det skrivs, vad det gör). "privat" = i chatten med boten, "grupp" = i fliken General.
+COMMANDS: dict[str, list[tuple[str, str, str]]] = {
+    "privat": [
+        ("meny", "/meny", "Visa knapparna"),
+        ("bevaka", "/bevaka Moncler L max 900", "Få annonser i ett märke direkt till dig"),
+        ("bevakningar", "/bevakningar", "Dina bevakningar – byt mellan 📦 allt och 🎯 bara bra fynd"),
+        ("sluta", "/sluta 2", "Ta bort bevakning nr 2 (eller /sluta alla)"),
+        ("folj", "/följ + länk", "Få besked när en annons sänks i pris eller säljs"),
+        ("foljer", "/följer", "Annonserna du följer"),
+        ("avfolj", "/avfölj 2", "Sluta följa annons nr 2"),
+    ],
+    "båda": [
+        ("pris", "/pris Moncler Maya", "Vad plagget kostar på Vinted just nu"),
+        ("legit", "/legit + länk", "Riskbedömning av en annons – äkta eller kopia?"),
+        ("sald", "/sald 1200 450", "Räkna in din vinst: såld för, köpt för"),
+        ("topplista", "/topplista", "Månadens vinsttopplista"),
+        ("hjalp", "/hjalp", "Alla kommandon"),
+    ],
+    "konto": [
+        ("discord", "/discord", "Kod som ger dig rollen 💎 VIP i vår Discord"),
+        ("prenumeration", "/prenumeration", "Ändra kort eller avsluta (om du betalar med kort)"),
+    ],
+    "ägare": [
+        ("ansokningar", "/ansokningar", "Ansökningar som väntar"),
+        ("lank", "/lank", "Ansökningslänken"),
+        ("betalinfo", "/betalinfo", "Vad man ska betala och hur"),
+        ("nylank", "/nylank namn", "Ny inbjudan till en köpare från Discord"),
+        ("aterkalla", "/aterkalla namn", "Återkalla en köpares inbjudan"),
+        ("aterstall", "/aterstall", "Lägg upp fynd och infotexter igen"),
+        ("tiktok", "/tiktok konto", "Statistik över dina TikTok-videor"),
+    ],
+}
+
+
+# Knapparna längst ner i den privata chatten: (text, vad den gör). Samma ord används i länkarna från gruppens flikar.
+MENU = [[("🔔 Ny bevakning", "bevaka"), ("📋 Mina bevakningar", "bevakningar")],
+        [("💰 Prischeck", "pris"), ("🔍 Legitcheck", "legit")],
+        [("👀 Följ annons", "folj"), ("📌 Jag följer", "foljer")],
+        [("💸 Sålt ett plagg", "sald"), ("🏆 Topplista", "topplista")],
+        [("⚙️ Mer", "mer")]]
+OWNER_MENU = [("📥 Ansökningar", "ansokningar")]
+MENU_ACTIONS = {label: action for row in MENU + [OWNER_MENU] for label, action in row}
+# Knappar som väntar på att man skriver något: vad boten ber om.
+MENU_ASKS = {
+    "pris": ("💰 Prischeck", "Vilket plagg? Skriv märke och modell, t.ex. Moncler Maya."),
+    "legit": ("🔍 Legitcheck", "Klistra in länken till Vinted-annonsen."),
+    "folj": ("👀 Följ en annons", "Klistra in länken till Vinted-annonsen, så säger jag till när priset sänks eller den säljs."),
+    "sald": ("💸 Sålt ett plagg", "Skriv vad du sålde för och vad du köpte för, t.ex. 1200 450."),
+    "bevaka": ("✍️ Annat märke", "Skriv märket eller plagget, t.ex. Carhartt eller Nike Dunk."),
+    "maxpris": ("✍️ Eget maxpris", "Skriv ditt maxpris i kronor, t.ex. 650."),
+}
+
+
+def menu_keyboard(owner: bool = False) -> dict:
+    rows = MENU[:-1] + [MENU[-1] + (OWNER_MENU if owner else [])]
+    return {"keyboard": [[{"text": label} for label, _ in row] for row in rows], "resize_keyboard": True, "is_persistent": True,
+            "input_field_placeholder": "Tryck på en knapp eller klistra in en länk"}
+
+
+def menu_links(username: str, *actions: str) -> list[list[dict]]:
+    """Länkknappar i gruppens flikar som öppnar boten privat, direkt på rätt sak (två per rad)."""
+    if not username:
+        return []
+    labels = {action: label for label, action in MENU_ACTIONS.items()} | {"meny": "🤖 Öppna boten"}
+    links = [{"text": labels[a], "url": f"https://t.me/{username}?start={a}"} for a in actions]
+    return [links[i:i + 2] for i in range(0, len(links), 2)]
+
+
+def command_menus(owner: str = "") -> list[dict]:
+    """Menyn som visas när man skriver /: bara det som fungerar där man är (Telegrams "scopes")."""
+    def menu(*groups: str) -> str:
+        return json.dumps([{"command": c, "description": d} for g in groups for c, _, d in COMMANDS[g]], ensure_ascii=False)
+    private = menu("privat", "båda", "konto")
+    menus = [{"commands": private},
+             {"commands": private, "scope": json.dumps({"type": "all_private_chats"})},
+             {"commands": menu("båda"), "scope": json.dumps({"type": "all_group_chats"})}]
+    if owner.isdigit():
+        menus.append({"commands": menu("privat", "båda", "konto", "ägare"),
+                      "scope": json.dumps({"type": "chat", "chat_id": int(owner)})})
+    return menus
+
+
+def command_lines(group: str) -> list[str]:
+    return [f"<code>{escape(example, quote=False)}</code>\n{escape(what, quote=False)}" for _, example, what in COMMANDS[group]]
+
+
+def commands_text(cfg: dict) -> str:
+    """Fliken 🤖 Kommandon."""
+    price = cfg.get("price_topic")
+    return "\n".join([
+        "<b>🤖 Styr boten med knappar</b>",
+        "Du behöver inte kunna några kommandon. Tryck på en knapp här under, så öppnas boten privat – tryck <b>Starta</b> "
+        "första gången. Knapparna finns sedan alltid längst ner i chatten med boten, och det du får där ser bara du.",
+        "",
+        "🔔 <b>Ny bevakning</b> – välj märke, storlek och maxpris, så får du annonserna direkt",
+        "💰 <b>Prischeck</b> – vad ett plagg kostar på Vinted just nu",
+        "🔍 <b>Legitcheck</b> – klistra in en länk och få risken för kopia",
+        "👀 <b>Följ annons</b> – besked när priset sänks eller den säljs",
+        "💸 <b>Sålt ett plagg</b> – räkna in din vinst på topplistan",
+        "",
+        "💡 Klistra in en Vinted-länk till boten, så får du välja vad du vill göra med den.",
+        "",
+        "<b>Vill du hellre skriva?</b>",
+        "<blockquote expandable><b>Privat till boten</b>"] + command_lines("privat") + [
+        "\n<b>I General eller privat</b>"] + command_lines("båda") + [
+        "\n<b>Ditt konto (privat)</b>"] + command_lines("konto") + ["</blockquote>",
+        "",
+        "<b>Så skriver du en bevakning</b>",
+        "<blockquote expandable>"
+        "<code>/bevaka Moncler</code> – märket, alla storlekar\n"
+        "<code>/bevaka Moncler M/L</code> – bara dina storlekar\n"
+        "<code>/bevaka Carhartt max 600</code> – vilket märke som helst. Finns det inte i gruppen söker boten efter det åt dig\n"
+        "<code>/bevaka Nudie allt max 200</code> – <b>alla</b> nya annonser upp till priset, inte bara bra fynd\n\n"
+        "📦 <b>Allt</b> = varje ny annons upp till ditt maxpris\n"
+        "🎯 <b>Bara bra fynd</b> = det boten bedömer ligger klart under vanligt pris\n"
+        "Byt när du vill med knapparna i /bevakningar. Du kan ha 10 bevakningar.</blockquote>",
+    ] + (["", f"I fliken <b>{escape(str(price), quote=False)}</b> behövs inget kommando – skriv bara plagget."] if price else []))
+
+
+def commands_help(private: bool, topic: str = "") -> str:
+    """Svaret på /hjalp (och Starta): allt i privat chatt, i gruppen bara det som skrivs där."""
+    if private:
+        return "\n".join([
+            "<b>🤖 Hej! Vad vill du göra?</b>",
+            "Tryck på en knapp längst ner – du behöver inte skriva några kommandon.",
+            "",
+            "🔔 <b>Ny bevakning</b> – få annonser i ditt märke, din storlek och ditt pris",
+            "💰 <b>Prischeck</b> – vad ett plagg kostar just nu",
+            "🔍 <b>Legitcheck</b> – risken för att en annons är en kopia",
+            "👀 <b>Följ annons</b> – besked när priset sänks eller den säljs",
+            "💸 <b>Sålt ett plagg</b> – räkna in din vinst",
+            "",
+            "Du kan också bara klistra in en Vinted-länk. Syns inga knappar? Tryck på rutan med fyra prickar bredvid textfältet.",
+            "",
+            "<b>Alla kommandon</b>",
+            "<blockquote expandable>" + "\n".join(command_lines("privat") + command_lines("båda") + command_lines("konto"))
+            + "</blockquote>"])
+    return "\n".join(["<b>🤖 Kommandon i gruppen</b>"] + command_lines("båda")
+                     + ["", "Bevakningar skrivs privat till mig"
+                        + (f". Alla kommandon finns i fliken <b>{escape(topic, quote=False)}</b>." if topic else ".")])
+
+
 def watch_help(username: str = "") -> Message:
     bot = f"@{username}" if username else "boten"
     return Message("🔔 Egna bevakningar", [
@@ -2913,57 +3152,52 @@ def sell_text_message(listing: "Listing | None", info: tuple | None, url: str) -
 def chat_text() -> str:
     return "\n".join([
         "<b>💬 Snack</b>",
+        "Här skriver alla fritt.",
         "",
-        "Här får alla skriva: fråga om äkthet, visa vad du köpt, tipsa om fynd eller sälj vidare till varandra.",
-        "Håll fynden i sina flikar och var schysst mot varandra. 🙌",
+        "• Fråga om något är äkta",
+        "• Visa vad du köpt",
+        "• Sälj eller byt med andra i gruppen",
+        "",
+        "Fynden ligger i sina egna flikar. Var schysst mot varandra. 🙌",
     ])
 
 
 def price_text() -> str:
     return "\n".join([
         "<b>💰 Prischeck</b>",
+        "Skriv märke och modell här, så svarar boten vad det kostar på Vinted just nu.",
         "",
-        "Skriv märke och modell här, så svarar boten vad det kostar på Vinted just nu – median, vanligt "
-        "prisintervall och vad du bör sätta för att sälja snabbt.",
-        "",
-        "<b>Exempel</b>",
+        "<b>Prova</b>",
         "<code>Moncler Maya</code>",
         "<code>Stone Island tröja</code>",
         "<code>Nudie Grim Tim</code>",
         "",
-        "Tips: färre ord ger fler annonser att jämföra med. Inget kommando behövs här – skriv bara plagget.",
+        "<b>Du får</b>",
+        "• medianpris och vanligt prisintervall",
+        "• vad du bör sätta för att sälja snabbt",
+        "",
+        "💡 Färre ord ger fler annonser att jämföra med. Inget kommando behövs.",
     ])
 
 
 def wins_text() -> str:
     return "\n".join([
         "<b>🏆 Vinster</b>",
+        "Visa vad du tjänat! Skärmdump på det sålda plagget + vad du köpte och sålde för.",
         "",
-        "Visa vad du tjänat! Lägg upp en skärmdump på det sålda plagget och skriv vad du köpte och sålde för, "
-        "t.ex. <i>Köpt 450, såld 1 200 – Moncler Maya</i>.",
-        "",
-        "Skriv gärna <code>/sald 1200 450</code> (såld för, köpt för) – då hamnar vinsten på månadens "
-        "<code>/topplista</code>. Svarar du på fyndet med <code>/sald 1200</code> räknar boten ut resten själv, "
-        "och vinsten visas här.",
+        "<b>Kom med på topplistan</b>",
+        "<code>/sald 1200 450</code>\nSåld för 1 200, köpt för 450",
+        "<code>/sald 1200</code>\nSom svar på fyndet – då räknar boten ut resten",
+        "<code>/topplista</code>\nMånadens bästa",
         "",
         "Bara vinster här – frågor och snack i 💬 Snack. 🙌",
     ])
 
 
 def resell_text() -> str:
-    return "\n".join([
+    text = "\n".join([
         "<b>📈 Resell Guide</b>",
-        "",
-        "<b>🔔 Bevaka vilka plagg som helst</b>",
-        "Du är inte begränsad till märkena i gruppen. Skriv <b>privat till boten</b> (tryck på botens namn → "
-        "<b>Starta</b> första gången):",
-        "<code>/bevaka Moncler L</code> – ett märke i din storlek (flera: <code>M/L</code>)",
-        "<code>/bevaka Carhartt max 600</code> – vilket märke eller plagg som helst, upp till ett maxpris",
-        "<code>/bevaka Nike Dunk</code> – utan maxpris får du annonser som ligger klart under vanligt pris",
-        "<code>/bevaka Nudie allt max 200</code> – <b>alla</b> annonser upp till priset, inte bara bra fynd",
-        "<code>/bevakningar</code> – dina bevakningar, och byt mellan 📦 allt och 🎯 bara bra fynd · "
-        "<code>/sluta 2</code> – ta bort nr 2",
-        "Fynden kommer bara till dig, aldrig i gruppen. Du kan ha 10 bevakningar.",
+        "Så köper du rätt och säljer snabbt. Tryck på en ruta för att läsa hela.",
         "",
         "<b>🛒 Köp rätt</b>",
         "• Var snabb – de bästa fynden säljs på minuter. Slå på ljud för flikarna du gillar.",
@@ -3001,29 +3235,44 @@ def resell_text() -> str:
         "Vinted rapporterar till Skatteverket den som säljer minst 30 saker eller för minst 2 000 euro per år. "
         "Säljer du regelbundet med vinst kan det räknas som näringsverksamhet – läs mer hos Skatteverket.",
     ])
+    # Rubriken syns, resten av avsnittet fälls ut – annars är texten en lång vägg i mobilen.
+    head, *parts = text.split("\n\n")
+    folded = [title + "\n<blockquote expandable>" + rest + "</blockquote>"
+              for title, _, rest in (part.partition("\n") for part in parts)]
+    return "\n\n".join([head] + folded)
 
 
-def welcome_text() -> str:
+def welcome_text(cfg: dict | None = None) -> str:
+    commands = (cfg or {}).get("commands_topic")
     return "\n".join([
-        "<b>👋 Välkommen till gruppen!</b>",
-        "",
-        "Här dyker underprisade märkesplagg från Vinted upp automatiskt, dygnet runt – plagg som går att "
-        "köpa billigt och sälja vidare med vinst.",
+        "<b>👋 Välkommen till VintedSnipes!</b>",
+        "Underprisade märkesplagg från Vinted, dygnet runt – att köpa billigt och sälja vidare med vinst.",
         "",
         "<b>Kom igång på en minut</b>",
-        "1. Läs fliken <b>📖 Start här</b> – där står hur allt fungerar.",
-        "2. Tryck på botens namn och sedan <b>Starta</b>, så att den får skicka fynd privat till dig.",
-        "3. Skriv t.ex. <code>/bevaka Moncler L</code> <b>privat till boten</b> för att få dina märken direkt i "
-        "mobilen. Övriga kommandon, som <code>/pris</code> och <code>/legit</code>, skrivs i fliken <b>General</b>.",
-        "4. Stäng av ljudet för flikarna du inte bryr dig om (håll inne på fliken → Stäng av).",
+        "1️⃣ Läs <b>📖 Start här</b> – så fungerar flikarna och fynden.",
+        "2️⃣ Tryck på <b>🤖 Öppna boten</b> här under och sedan <b>Starta</b>.",
+        "3️⃣ Tryck på <b>🔔 Ny bevakning</b> och välj ditt märke, din storlek och ditt maxpris – inga kommandon behövs.",
+        "4️⃣ Stäng av ljudet för flikar du inte vill ha (håll inne på fliken → Stäng av).",
         "",
-        "<b>Var schysst</b>",
-        "• Tryck <b>🙋 Jag tar den</b> innan du köper, så att inte två köper samma plagg.",
-        "• Köp alltid med <b>Köp nu</b> på Vinted – aldrig Swish eller annan betalning utanför Vinted.",
-        "• Kolla äktheten innan du köper (knappen 🔍 Legitcheck).",
+        "<b>Tre regler</b>",
+        "🙋 Tryck <b>Jag tar den</b> innan du köper, så att inte två köper samma plagg.",
+        "💳 Betala alltid med <b>Köp nu</b> på Vinted – aldrig Swish eller länkar i chatten.",
+        "🔍 Kolla äktheten innan du köper.",
         "",
-        "Lycka till med fynden! 🔥",
-    ])
+    ] + ([f"Alla kommandon finns i <b>{escape(str(commands), quote=False)}</b>."] if commands else [])
+      + ["Lycka till med fynden! 🔥"])
+
+
+# Flikarnas ikoner (ur Telegrams egna uppsättning – finns inte den första tas nästa). Märkesflikarna lämnas som de är, så att de skiljer sig från resten.
+TOPIC_ICONS = {"👋 Välkommen": "🎉", "📖 Start här": "📚"}
+TOPIC_ICON_KEYS = {"commands_topic": "🤖", "chat_topic": "💬 🗣", "stats_topic": "📊 📈", "price_topic": "💰", "resell_topic": "🎓",
+                   "wins_topic": "🏆", "bargain_topic": "🛍 🛒", "summary_topic": "⭐ 🔝"}
+
+
+def topic_icons(cfg: dict) -> dict[str, str]:
+    icons = dict(TOPIC_ICONS) if cfg.get("info_topics", True) else {}
+    icons.update({str(cfg[key]): icon for key, icon in TOPIC_ICON_KEYS.items() if cfg.get(key)})
+    return icons | {str(name): "🔥" for name in cfg.get("topics") or {}}
 
 
 # Hur märkena visas i listor och flikar: sökningarnas märkesnycklar -> namn (alias -> huvudnamnet).
@@ -3139,9 +3388,9 @@ def stats_text(rows: list[tuple], searches: list[Search], cfg: dict, today: str)
     return text
 
 
-def guide_text(searches: list[Search], cfg: dict) -> str:
-    """Hur gruppen fungerar, med märkeslistan direkt ur config.yaml (uppdateras när den ändras)."""
-    topics: dict[str, dict[str, bool]] = {}  # flik -> märke -> söks extra ofta
+def brands_by_topic(searches: list[Search], cfg: dict) -> dict[str, dict[str, bool]]:
+    """Flik -> {märke: söks extra ofta}, direkt ur config.yaml (guiderna i Telegram och Discord)."""
+    topics: dict[str, dict[str, bool]] = {}
     for search in searches:
         brands = topics.setdefault(topic_for(search.tags, cfg) or "Övrigt", {})
         if search.require:  # en modell, t.ex. "Nike Shox" – inte alla skor från Nike
@@ -3151,77 +3400,59 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
             name = brand_name(rule.label)
             if name and rule.label != "övriga märken":
                 brands[name] = brands.get(name, False) or search.hot
-    brands = [f"<b>{escape(t, quote=False)}:</b> " + escape(", ".join(n + (" ⚡" if hot else "") for n, hot in
-                                                                 sorted(b.items(), key=lambda x: fold(x[0]))), quote=False)
-              for t, b in topics.items()]
-    summary = cfg.get("summary_topic") or "⭐ Dagens bästa"
-    quiet = cfg.get("quiet_hours")
-    lines = [
+    return {t: dict(sorted(b.items(), key=lambda x: fold(x[0]))) for t, b in topics.items()}
+
+
+def guide_text(searches: list[Search], cfg: dict) -> str:
+    """Hur gruppen fungerar, med märkeslistan direkt ur config.yaml (uppdateras när den ändras)."""
+    e = lambda t: escape(str(t), quote=False)  # noqa: E731
+    brands = [f"<b>{e(t)}:</b> " + e(", ".join(n + (" ⚡" if hot else "") for n, hot in b.items()))
+              for t, b in brands_by_topic(searches, cfg).items()]
+    summary, quiet = cfg.get("summary_topic") or "⭐ Dagens bästa", cfg.get("quiet_hours")
+    tabs = [f"<b>{e(' · '.join(cfg.get('topics') or {}))}</b>\nFynden, sorterade efter plagg"]
+    if cfg.get("brand_topics"):
+        tabs.append("<b>Märkena</b> (Moncler, Barbour …)\nSamma fynd, ett märke per flik, utan ljud")
+    tabs.append(f"<b>{e(summary)}</b>\nDygnets fem bästa kl. {cfg.get('daily_summary_hour') or 20}, veckorapport på söndagar")
+    for key, what in (("bargain_topic", "Klart under vanligt pris – för dig som vill köpa till dig själv"),
+                      ("price_topic", "Skriv ett plagg och få vad det kostar"),
+                      ("stats_topic", "Vilka märken som säljs snabbast, mest och med störst vinst"),
+                      ("resell_topic", "Köpa rätt, fota och sälja snabbt"),
+                      ("wins_topic", "Medlemmarnas vinster och topplistan"),
+                      ("commands_topic", "Knapparna till boten, och allt du kan skriva")):
+        if cfg.get(key):
+            tabs.append(f"<b>{e(cfg[key])}</b>\n{what}")
+    more = []
+    if isinstance(quiet, list) and len(quiet) == 2:
+        more.append(f"🌙 Mellan kl. {quiet[0]} och {quiet[1]} kommer fynden utan ljud.")
+    if cfg.get("auto_tune", True):
+        more.append("🎯 Boten lär sig: märken som blir liggande kräver större vinst, och märken som säljs på minuter söks "
+                    "oftare. ⚡ / 🐢 i ett fynd visar hur ofta liknande fynd har sålts inom ett dygn.")
+    more += ["🧹 Fynd-flikarna är bara för fynd – annat som skrivs där tas bort. Prata i General eller 💬 Snack.",
+             "📦 Du har 2 dagar efter leveransen att trycka <i>Jag har ett problem</i> på Vinted om något inte stämmer."]
+    return "\n".join([
         "<b>📖 Så fungerar gruppen</b>",
+        "Boten söker igenom Vinted dygnet runt och lägger upp plagg som går att sälja vidare med vinst.",
         "",
         "<b>Flikarna</b>",
-        "Fynden sorteras i flikar efter typ av plagg. I <b>" + escape(summary) + "</b> kommer dygnets fem bästa "
-        "fynd varje kväll kl. " + str(cfg.get("daily_summary_hour") or 20) + ", och på söndagar en veckorapport.",
-    ] + ([
-        "Varje märke har också en egen flik med samma fynd, utan ljud – öppna den för att se bara det märket. "
-        "Vill du ha ljud för ett märke: <code>/bevaka Moncler</code> privat till boten.",
-    ] if cfg.get("brand_topics") else []) + ([
-        f"<b>{escape(str(cfg['bargain_topic']), quote=False)}</b>: plagg klart under vanligt pris för dig som vill köpa "
-        "till dig själv (utan ljud).",
-    ] if cfg.get("bargain_topic") else []) + [
+        "<blockquote expandable>" + "\n".join(tabs) + "</blockquote>",
         "",
-        "<b>Ett fynd</b>",
-        "🔥 Märke – pris (≈ +vinst). Vinsten är en uppskattning: vad plagget brukar säljas för, minus pris, "
-        "köparskydd och frakt.",
-        "🟢🟡🔴 Kopierisk utifrån säljarens omdömen, bilderna och orden i annonsen.",
-        "⚠️ Misstänkt lågt pris – märket kopieras ofta, kolla extra noga.",
-        "⚡ Märket brukar säljas snabbt – slå till direkt om du vill ha det.",
-        "Fynd-flikarna är bara för fynd: annat som skrivs där tas bort. Prata i General eller 💬 Snack.",
-        "📉 Prissänkt – annonsen har blivit billigare.",
+        "<b>Så läser du ett fynd</b>",
+        "🔥 <b>Moncler – 900 kr (≈ +1 100 kr)</b>\nPriset, och uppskattad vinst efter köparskydd och frakt",
+        "🟢🟡🔴 Kopierisk · ⚠️ Misstänkt lågt pris",
+        "⚡ Säljs snabbt · 📉 Prissänkt · ❌ Redan såld",
         "",
         "<b>Knapparna</b>",
-        "• <b>Öppna på Vinted</b> – gå direkt till annonsen.",
-        "• <b>🔍 Legitcheck</b> – riskbedömning och vad du ska be säljaren fota.",
-        "• <b>🙋 Jag tar den</b> – visar att du köper. Tryck igen om du ångrar dig.",
-        "• <b>📝 Säljtext</b> – en färdig annonstext med prisförslag, skickad privat till dig.",
-        "När plagget är sålt ändras inlägget till <b>❌ SÅLD inom …</b>.",
+        "🔍 <b>Legitcheck</b> – risken för kopia och vad du ska be säljaren fota",
+        "🙋 <b>Jag tar den</b> – visar att du köper (tryck igen om du ångrar dig)",
+        "📝 <b>Säljtext</b> – färdig annonstext med prisförslag, privat till dig",
         "",
-        "<b>Bevakningar – skriv privat till boten</b>",
-        "<code>/bevaka Moncler L</code> – få Moncler i storlek L privat (flera: M/L, bara märke går också)",
-        "<code>/bevaka Carhartt max 600</code> – vilket märke som helst: finns det inte i gruppen söker boten "
-        "efter det själv och skickar bara till dig (utan maxpris: annonser klart under vanligt pris)",
-        "<code>/bevaka Nudie allt max 200</code> – alla annonser upp till priset, inte bara bra fynd",
-        "<code>/bevakningar</code> – visa dina bevakningar · <code>/sluta 2</code> – ta bort nr 2 (eller "
-        "<code>/sluta alla</code>)",
-        "<code>/följ</code> + länk – följ en annons: du får besked när priset sänks eller när den blir såld",
-        "<code>/följer</code> – visa annonserna du följer · <code>/avfölj 2</code> – sluta följa nr 2",
-        "<code>/discord</code> – få en kod som ger dig rollen 💎 VIP i vår Discord",
-        "",
-        "<b>Övriga kommandon – skriv i fliken General</b>",
-        "<code>/legit</code> + länk – kolla vilken Vinted-annons som helst",
-        "<code>/pris Moncler Maya</code> – vad det kostar på Vinted just nu" + (
-            f" (eller skriv bara plagget i fliken <b>{escape(str(cfg['price_topic']), quote=False)}</b>)"
-            if cfg.get("price_topic") else ""),
-        "<code>/sald 1200</code> – svara på fyndet när du sålt det vidare (eller <code>/sald 1200 400</code>: "
-        "såld för, köpt för)",
-        "<code>/topplista</code> – månadens vinsttopplista (den 1:a varje månad kommer förra månadens)",
-    ]
-    if isinstance(quiet, list) and len(quiet) == 2:
-        lines += ["", f"🌙 Mellan kl. {quiet[0]} och {quiet[1]} kommer fynden utan ljud."]
-    if cfg.get("stats_topic"):
-        lines += ["", f"<b>{escape(str(cfg['stats_topic']), quote=False)}</b> visar varje dag vilka märken som säljs "
-                      "snabbast, mest och med störst vinst bland fynden här."]
-    if cfg.get("auto_tune", True):
-        lines += ["", "🎯 Boten lär sig: märken vars fynd blir liggande kräver större vinst, och märken där allt "
-                      "säljs på minuter får lite fler fynd och söks oftare. Det justeras av sig självt varje dygn.",
-                  "⚡ / 🐢 i ett fynd visar hur ofta liknande fynd har sålts inom ett dygn. 🐢 kommer utan ljud."]
-    lines += ["", "<b>Märken som bevakas</b> (⚡ = söks extra ofta)"] + brands + [
+        "<b>Märken som bevakas</b> (⚡ = söks extra ofta)",
+        "<blockquote expandable>" + "\n".join(brands) + "</blockquote>",
+        "Saknar du ett märke? Tryck <b>🔔 Ny bevakning</b> här under, så söker boten efter det bara åt dig.",
         "",
         "<b>Bra att veta</b>",
-        "• Du har 2 dagar efter leveransen att trycka <i>Jag har ett problem</i> på Vinted om något inte stämmer.",
-        "• Bästa fynden säljs på minuter – var snabb, men kolla alltid äktheten först.",
-    ]
-    return "\n".join(lines)
+        "<blockquote expandable>" + "\n".join(more) + "</blockquote>",
+    ])
 
 
 def legit_help() -> Message:
@@ -3271,6 +3502,7 @@ class LegitListener:
         self.username = ""                       # bottens användarnamn, för /legit@annanbot
         self.errors = 0                          # fel i rad från Telegram – väntar längre och längre
         self.members: dict = {}                  # person -> (är med i gruppen, när det kollades)
+        self._owner_id = ""                      # ägaren får en egen knapp i menyn
         self.last_command: dict = {}             # person -> senaste /bevaka m.fl. (spamskydd)
         self.admins: dict = {}                   # person -> (är admin i gruppen, när det kollades)
         self.clean_warned = False
@@ -3329,8 +3561,8 @@ class LegitListener:
         if (store.join_request(user_id) or ("", "", ""))[2] == "väntar":
             store.set_join_status(user_id, group, "insläppt")
         self.send_html(user_id, "<b>✅ Välkommen som VIP!</b>\nBetalningen gick igenom och du är med i gruppen – fynden "
-                                "kommer i flikarna. Läs gärna fliken Start här först.\nÄndra eller avsluta prenumerationen: "
-                                "/prenumeration")
+                                "kommer i flikarna. Läs gärna fliken Start här först.\nKnapparna till boten finns här under. "
+                                "Ändra eller avsluta prenumerationen: ⚙️ Mer › 💳 Prenumeration", menu=True)
         self.to_applications(store, "sendMessage", {"parse_mode": "HTML", "text":
             f"<b>💳 Ny prenumeration</b>\n{self.mention(user_id, name or 'Någon')} betalade med kort och släpptes in "
             "automatiskt."})
@@ -3422,22 +3654,14 @@ class LegitListener:
             try:
                 me = self.api(self.token, "getMe", None, timeout=10)
                 self.username = str(me.get("username") or "") if isinstance(me, dict) else ""
+                if self.username:
+                    store.set_setting("bot:username", self.username)  # till länkknapparna i gruppens flikar
             except TelegramError:
                 pass
             try:  # visas i Telegrams kommandomeny när man skriver /
-                self.api(self.token, "setMyCommands", {"commands": json.dumps([
-                    {"command": "legit", "description": "Riskbedömning av en Vinted-annons (skicka länken)"},
-                    {"command": "bevaka", "description": "Få fynd i ett märke privat, t.ex. /bevaka Moncler L"},
-                    {"command": "bevakningar", "description": "Visa dina bevakningar"},
-                    {"command": "sluta", "description": "Ta bort en bevakning, t.ex. /sluta 2"},
-                    {"command": "pris", "description": "Vad kostar det på Vinted? T.ex. /pris Moncler Maya"},
-                    {"command": "sald", "description": "Sålt vidare? Svara på fyndet med /sald 1200"},
-                    {"command": "topplista", "description": "Månadens vinsttopplista"},
-                    {"command": "folj", "description": "Följ en annons: meddelande vid prissänkning eller när den säljs"},
-                    {"command": "foljer", "description": "Visa annonserna du följer"},
-                    {"command": "avfolj", "description": "Sluta följa, t.ex. /avfolj 2 eller /avfolj alla"},
-                    {"command": "prenumeration", "description": "Ändra kort eller avsluta din prenumeration"},
-                    {"command": "hjalp", "description": "Hur legitcheck fungerar"}])}, timeout=10)
+                for menu in command_menus(self.owner(store)):
+                    self.api(self.token, "setMyCommands", menu, timeout=10)
+                self.describe_bot(store)
             except TelegramError:
                 pass
             try:
@@ -3455,6 +3679,18 @@ class LegitListener:
             log.exception("Legitcheck: oväntat fel – slutar lyssna")
         finally:
             store.db.close()
+
+    ABOUT = ("Jag hittar underprisade märkesplagg på Vinted dygnet runt och skickar dem till VintedSnipes-gruppen. "
+             "Som medlem får du egna bevakningar, prischeck och legitcheck här. Tryck Starta för att börja.")
+
+    def describe_bot(self, store: "Store") -> None:
+        """Texten som visas i en tom chatt med boten. Bara en gång, och bara om ägaren inte skrivit en egen."""
+        if store.get_setting("bot:described"):
+            return
+        have = self.api(self.token, "getMyDescription", {}, timeout=10)
+        if isinstance(have, dict) and not have.get("description"):
+            self.api(self.token, "setMyDescription", {"description": self.ABOUT}, timeout=10)
+        store.set_setting("bot:described", "1")
 
     def poll(self, store: "Store", wait: int = 0) -> None:
         if time.monotonic() >= self.next_stripe:  # kortbetalningar – var 20:e sekund medan boten lyssnar
@@ -3557,6 +3793,9 @@ class LegitListener:
             if data.startswith("dpay:"):  # ✅ Godkänn / ❌ Neka under en betalning från Discord
                 self.discord_pay_decision(query, data, store)
                 return
+            if data.startswith(("m:", "b:")):  # knapparna i den privata menyn
+                self.menu_button(query, msg, chat, data, store)
+                return
             if data.startswith("watch:"):  # 📦 Allt / 🎯 Bara bra fynd under en egen bevakning
                 self.watch_mode(query, data, store)
                 return
@@ -3599,6 +3838,9 @@ class LegitListener:
             return  # vanligt kommando för andra botar – svara bara på /help@dennabot
         private = (msg.get("chat") or {}).get("type") == "private"
         user_id = (msg.get("from") or {}).get("id")
+        self._owner_id = self.owner(store)
+        if private and command and command != "/start" and isinstance(user_id, int):
+            store.set_setting(f"flow:{user_id}", "")  # ett kommando avbryter det som knapparna väntade på
         if private and command in ("/lank", "/länk", "/betalinfo", "/tiktok") and str(user_id) == self.owner(store):
             self.owner_command(command, parts[1] if len(parts) > 1 else "", chat, store)
             return
@@ -3656,7 +3898,9 @@ class LegitListener:
             return
         command = {"/sålt": "/sald", "/salt": "/sald", "/sålde": "/sald", "/följ": "/folj", "/följer": "/foljer",
                    "/avfölj": "/avfolj"}.get(command, command)
-        known = ("/legit", "/hjalp", "/help", "/bevaka", "/bevakningar", "/sluta", "/start",
+        if private and not command and self.menu_text(text, msg, chat, user_id, store):
+            return
+        known = ("/legit", "/hjalp", "/help", "/meny", "/bevaka", "/bevakningar", "/sluta", "/start",
                  "/pris", "/sald", "/topplista", "/folj", "/foljer", "/avfolj")
         if not private and chat in allowed and self.in_deal_topic(msg, chat, store) and command not in ("/legit", "/sald"):
             # Fynd-flikarna är bara för fynd (svar på ett fynd med /legit eller /sald hör hemma där).
@@ -3671,7 +3915,7 @@ class LegitListener:
             return
         if command not in known:
             return
-        if command == "/start" and (not private or chat in allowed):
+        if command == "/start" and (not private or (chat in allowed and len(parts) < 2)):
             return  # ägarens /start sköts av discover_telegram_chat
         if chat not in allowed and not (private and self.is_member(store, user_id)):
             # Bara medlemmar får använda boten. Undantag: den som lämnat gruppen får städa bort sina gamla
@@ -3720,8 +3964,10 @@ class LegitListener:
             else:
                 self.reply(chat, msg.get("message_id"), leaderboard_message(store, self.cfg), thread)
             return
-        if command != "/legit":
-            self.reply(chat, msg.get("message_id"), legit_help(), thread)
+        if command != "/legit":  # /hjalp
+            self.send_html(chat, commands_help(private, str(self.cfg.get("commands_topic") or "")),
+                           None if private else menu_links(self.username, "meny", "bevaka"), thread=thread,
+                           reply_to=msg.get("message_id"), menu=private)
             return
         item_id = item_id_in(parts[1] if len(parts) > 1 else "") or item_id_in(msg.get("reply_to_message"))
         if not item_id:
@@ -3736,11 +3982,18 @@ class LegitListener:
         res = http_post_json(f"https://api.telegram.org/bot{self.token}/{method}", payload)
         return res.get("result") if isinstance(res, dict) else res
 
-    def send_html(self, chat, text: str, buttons: list | None = None) -> bool:
+    def send_html(self, chat, text: str, buttons: list | None = None, thread: int | None = None, reply_to=None,
+                  menu: bool = False) -> bool:
         payload: dict = {"chat_id": chat, "text": text[:4096], "parse_mode": "HTML",
                          "link_preview_options": {"is_disabled": True}}
+        if thread:
+            payload["message_thread_id"] = thread
+        if reply_to:
+            payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
         if buttons:
             payload["reply_markup"] = {"inline_keyboard": buttons}
+        elif menu:
+            payload["reply_markup"] = menu_keyboard(bool(self._owner_id) and str(chat) == self._owner_id)
         try:
             self.tg("sendMessage", payload)
             return True
@@ -3973,7 +4226,7 @@ class LegitListener:
             "<b>🎉 Grattis – du är insläppt!</b>",
             (f"Ditt vunna medlemskap gäller till <b>{until}</b>. " if until else "")
             + "Fynden kommer i flikarna – läs gärna fliken Start här först."]
-            + (["Vill du fortsätta efter det: betala för medlemskap och skicka skärmdumpen här."] if until else [])))
+            + (["Vill du fortsätta efter det: betala för medlemskap och skicka skärmdumpen här."] if until else [])), menu=True)
         self.to_applications(store, "sendMessage", {
             "text": f"<b>🎁 Giveaway-vinst inlöst</b>\n{who} använde koden {code} och släpptes in automatiskt"
                     + (f" (till {until})." if until else "."), "parse_mode": "HTML"})
@@ -4074,11 +4327,13 @@ class LegitListener:
                 self.send_html(user_id, "\n".join([
                     "<b>✅ Välkommen till din provvecka!</b>",
                     f"Du är med i gruppen till <b>{until}</b> – fynden kommer i flikarna. Läs gärna fliken Start här först.",
-                    "Vill du fortsätta efter det: betala för medlemskap och skicka skärmdumpen här, så förlänger jag."]))
+                    "Vill du fortsätta efter det: betala för medlemskap och skicka skärmdumpen här, så förlänger jag."]), menu=True)
             elif status in ("insläppt", "nekad"):
                 self.send_html(user_id, "<b>✅ Välkommen!</b>\nDu är nu med i gruppen – fynden kommer i flikarna. "
-                               "Läs gärna fliken Start här först." if status == "insläppt" else
-                               "<b>Din ansökan godkändes inte.</b>\nHör av dig till ägaren om du tror att det är fel.")
+                               "Läs gärna fliken Start här först.\n\nKnapparna till boten finns här under – börja med 🔔 Ny bevakning."
+                               if status == "insläppt" else
+                               "<b>Din ansökan godkändes inte.</b>\nHör av dig till ägaren om du tror att det är fel.",
+                               menu=status == "insläppt")
             if status == "insläppt" and days:
                 status = "insläppt (provvecka)"
         label = {"insläppt": f"✅ {name} är insläppt", "insläppt (provvecka)": f"🧪 {name} har provvecka",
@@ -4501,10 +4756,7 @@ class LegitListener:
             return
         mine = store.follows(user_id)
         if command == "/foljer":
-            lines = [f"{n}. {title or 'Annons'} – {money(price) + ' kr' if price else 'pris okänt'}"
-                     for n, (_, title, price) in enumerate(mine, 1)] or ["Du följer inga annonser än."]
-            self.reply(chat, reply_to, Message("👀 Annonser du följer", lines + ["", "Sluta följa: /avfolj 2 eller /avfolj alla"],
-                                               "", buttons=[]), thread)
+            self.reply(chat, reply_to, self.follow_list(user_id, store, private), thread)
             return
         if command == "/avfolj":
             if fold(arg.strip()) in ("alla", "all"):
@@ -4524,7 +4776,7 @@ class LegitListener:
             return
         if len(mine) >= store.MAX_FOLLOWS and item_id not in {f[0] for f in mine}:
             self.reply(chat, reply_to, Message("👀 Följda annonser", [
-                f"Du följer redan {store.MAX_FOLLOWS} annonser – sluta följa någon med /avfolj först."], "", buttons=[]), thread)
+                f"Du följer redan {store.MAX_FOLLOWS} annonser – ta bort någon under 📌 Jag följer först."], "", buttons=[]), thread)
             return
         title, price = "", None
         if self._budget(user_id):
@@ -4542,7 +4794,7 @@ class LegitListener:
         url = f"https://www.{self.cfg['domain']}/items/{item_id}"
         confirm = Message("👀 Du följer annonsen", [title or url, (f"Pris nu: {money(price)} kr. " if price else "") +
                                                      "Du får ett meddelande här när priset sänks eller när den blir såld.",
-                                                     "Visa alla: /foljer · Sluta: /avfolj"], url)
+                                                     "Visa alla eller sluta: 📌 Jag följer"], url)
         if not private and not self.reply(str(user_id), None, confirm):
             start = f"https://t.me/{self.username}?start=folj" if self.username else None
             self.reply(chat, reply_to, Message("👀 Följ en annons", [
@@ -4564,29 +4816,19 @@ class LegitListener:
         user = msg.get("from") or {}
         user_id, reply_to = user.get("id"), msg.get("message_id")
         if not isinstance(user_id, int) or command == "/start":
-            self.reply(chat, reply_to, watch_help(self.username), thread)
+            action = fold(arg.strip())  # länkknapparna i gruppens flikar: t.me/boten?start=pris
+            if private and action in MENU_ACTIONS.values():
+                self.menu_action(action, user, chat, store)
+            elif private:
+                self.send_html(chat, commands_help(True), menu=True)
+            else:
+                self.reply(chat, reply_to, watch_help(self.username), thread)
             return
         mine = store.watches(user_id)
         if private and store.watches_paused(user_id) and self.is_member(store, user_id):
             store.resume_watches(user_id)  # skriver till boten igen – då får den skriva tillbaka
         if command == "/bevakningar":
-            maxes, modes = store.watch_max_prices(user_id), store.watch_modes()
-            lines, buttons = [], []
-            for n, (i, _, q, z) in enumerate(mine, 1):
-                covered = covered_by_group(q, self.searches)
-                line = f"{n}. {watch_label(q, z, maxes.get(i))}" + ("" if covered else " (privat sökning)")
-                if maxes.get(i):
-                    line += " – 📦 allt" if watch_wants_all(modes.get(i), maxes[i], covered) else " – 🎯 bara bra fynd"
-                    buttons.append(watch_mode_buttons(i, n))
-                lines.append(line)
-            lines = lines or ["Du har inga bevakningar än."]
-            if any(not maxes.get(i) for i, *_ in mine):
-                lines += ["", "Vill du ha ALLA nya annonser i ett märke? Skriv bevakningen igen med maxpris, t.ex. "
-                              f"/bevaka {next(q for i, _, q, _ in mine if not maxes.get(i))} allt max 200"]
-            if store.watches_paused(user_id):
-                lines.append("⏸ Pausade – skriv till mig privat för att få fynden igen.")
-            self.reply(chat, reply_to, Message("🔔 Dina bevakningar", lines + ["", "Ta bort: /sluta 2 eller /sluta alla"],
-                                               "", buttons=buttons if private else []), thread)
+            self.reply(chat, reply_to, self.watch_list(user_id, store, private), thread)
             return
         if command == "/sluta":
             if fold(arg.strip()) in ("alla", "all"):
@@ -4609,13 +4851,18 @@ class LegitListener:
                 "Skriv också ett maxpris när du vill ha alla annonser, annars blir det för många.",
                 f"T.ex. /bevaka {watch_label(parsed[0], [])} allt max 200"], "", buttons=[]), thread)
             return
-        if len([w for w in mine if (words(w[2]), sorted(w[3])) != (words(parsed[0]), sorted(parsed[1]))]) >= store.MAX_WATCHES:
+        self.save_watch(parsed[0], parsed[1], max_price, "allt" if everything else None, user, chat, store, thread, private, reply_to)
+
+    def save_watch(self, query: str, sizes: list[str], max_price: float | None, mode: str | None, user: dict, chat: str,
+                   store: "Store", thread: int | None = None, private: bool = True, reply_to=None) -> None:
+        """Sparar bevakningen och berättar vad den ger – från /bevaka eller från knapparna."""
+        user_id = user["id"]
+        if len([w for w in store.watches(user_id) if (words(w[2]), sorted(w[3])) != (words(query), sorted(sizes))]) >= store.MAX_WATCHES:
             self.reply(chat, reply_to, Message("🔔 Bevakningar", [
-                f"Du har redan {store.MAX_WATCHES} bevakningar – ta bort en med /sluta först."], "", buttons=[]), thread)
+                f"Du har redan {store.MAX_WATCHES} bevakningar – ta bort en under 📋 Mina bevakningar först."], "", buttons=[]), thread)
             return
-        query, sizes = parsed
         label = watch_label(query, sizes, max_price)
-        covered, mode = covered_by_group(query, self.searches), "allt" if everything else None
+        covered = covered_by_group(query, self.searches)
         if watch_wants_all(mode, max_price, covered):
             how = f"du får alla nya annonser som kostar högst {money(max_price)} kr, privat här."
         elif covered:
@@ -4625,13 +4872,13 @@ class LegitListener:
             how = ("märket finns inte i gruppen, så jag söker efter det själv och skickar annonser hit – bara till dig – "
                    "som ligger klart under vanligt pris.")
         lines = [f"{label}: {how}"]
-        if max_price:
+        if max_price and not mode:  # inte valt än
             lines += ["", "Välj vad du vill ha:", "📦 Allt = varje ny annons upp till maxpriset",
                       "🎯 Bara bra fynd = det jag bedömer ligger klart under vanligt pris"]
-        confirm = Message("🔔 Bevakning sparad", lines + ["", "Visa alla: /bevakningar · Ta bort: /sluta"], "", buttons=[])
+        confirm = Message("🔔 Bevakning sparad", lines + ["", "Ändra eller ta bort: 📋 Mina bevakningar"], "", buttons=[])
         if private:
             watch_id = store.add_watch(user_id, query, sizes, max_price, mode)
-            if max_price:
+            if max_price and not mode:
                 confirm.buttons = [[b] for b in watch_mode_buttons(watch_id)]
             self.reply(chat, reply_to, confirm, thread)
             return
@@ -4648,9 +4895,287 @@ class LegitListener:
         self.reply(chat, reply_to, Message("🔔 Bevakning sparad", [
             f"Klart{', ' + name if name else ''}! Du får {label} privat."], "", buttons=[]), thread)
 
+    def watch_list(self, user_id: int, store: "Store", private: bool = True) -> Message:
+        mine, maxes, modes = store.watches(user_id), store.watch_max_prices(user_id), store.watch_modes()
+        lines, buttons = [], []
+        for n, (i, _, q, z) in enumerate(mine, 1):
+            covered = covered_by_group(q, self.searches)
+            line = f"{n}. {watch_label(q, z, maxes.get(i))}" + ("" if covered else " (privat sökning)")
+            row = []
+            if maxes.get(i):
+                everything = watch_wants_all(modes.get(i), maxes[i], covered)
+                line += " – 📦 allt" if everything else " – 🎯 bara bra fynd"
+                row.append({"text": f"{n}. Byt till 🎯" if everything else f"{n}. Byt till 📦",
+                            "callback_data": f"watch:{'fynd' if everything else 'allt'}:{i}"})
+            buttons.append(row + [{"text": f"🗑 Ta bort {n}", "callback_data": f"watch:bort:{i}"}])
+            lines.append(line)
+        if any(maxes.get(i) for i, *_ in mine):
+            lines += ["", "📦 allt = varje ny annons upp till maxpriset", "🎯 bara bra fynd = det som ligger klart under vanligt pris"]
+        if any(not maxes.get(i) for i, *_ in mine):
+            lines += ["", "Vill du ha ALLA nya annonser i ett märke? Gör bevakningen igen med ett maxpris och välj 📦 Allt."]
+        if store.watches_paused(user_id):
+            lines.append("⏸ Pausade – skriv till mig privat för att få fynden igen.")
+        return Message("🔔 Dina bevakningar", lines or ["Du har inga bevakningar än."], "",
+                       buttons=buttons + [[{"text": "🔔 Ny bevakning", "callback_data": "m:bevaka"}]] if private else [])
+
+    def follow_list(self, user_id: int, store: "Store", private: bool = True) -> Message:
+        mine = store.follows(user_id)
+        lines = [f"{n}. {title or 'Annons'} – {money(price) + ' kr' if price else 'pris okänt'}"
+                 for n, (_, title, price) in enumerate(mine, 1)] or ["Du följer inga annonser än."]
+        buttons = [{"text": f"🗑 Ta bort {n}", "callback_data": f"m:bort:{item}"} for n, (item, *_) in enumerate(mine, 1)]
+        return Message("👀 Annonser du följer", lines, "",
+                       buttons=[buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+                       + [[{"text": "👀 Följ en annons till", "callback_data": "m:folj"}]] if private else [])
+
+    # ---- Knapparna i den privata chatten: allt går att göra utan att skriva kommandon ----
+
+    FLOW_TTL = 3600       # så länge väntar boten på svar efter en knapptryckning
+    BRANDS_PER_PAGE = 15
+    LETTER_SIZES, WAIST_SIZES = ["XS", "S", "M", "L", "XL", "XXL"], ["28", "29", "30", "31", "32", "33", "34", "36", "38"]
+    SHOE_SIZES = ["40", "41", "42", "43", "44", "45", "46"]
+    MAX_PRICES = [100, 150, 200, 300, 400, 500, 700, 1000, 1500, 2000]
+
+    def flow(self, user_id: int, store: "Store") -> dict:
+        state = json.loads(store.get_setting(f"flow:{user_id}") or "{}")
+        return state if time.time() - state.get("ts", 0) < self.FLOW_TTL else {}
+
+    def set_flow(self, user_id: int, store: "Store", **state) -> None:
+        store.set_setting(f"flow:{user_id}", json.dumps({**state, "ts": int(time.time())}, ensure_ascii=False) if state else "")
+
+    def run_command(self, text: str, user: dict, chat: str, store: "Store") -> None:
+        """Kör ett vanligt kommando åt den som tryckte på en knapp – med samma kontroller som när man skriver det."""
+        self.last_command.pop(user.get("id"), None)  # knappar trycks tätt; spamskyddet gäller det man skriver
+        self.handle({"message": {"chat": {"id": int(chat), "type": "private"}, "from": user, "text": text}}, store)
+
+    def ask(self, what: str, user: dict, chat: str, store: "Store", **state) -> None:
+        self.set_flow(user["id"], store, ask=what, **state)
+        title, text = MENU_ASKS[what]
+        self.reply(chat, None, Message(title, [text], "", buttons=[[{"text": "✖️ Avbryt", "callback_data": "b:avbryt"}]]))
+
+    def menu_action(self, action: str, user: dict, chat: str, store: "Store") -> None:
+        user_id = user.get("id")
+        if not isinstance(user_id, int):
+            return
+        self.set_flow(user_id, store)
+        if action in ("bevakningar", "foljer", "topplista", "ansokningar", "discord", "prenumeration", "lank", "betalinfo", "hjalp"):
+            self.run_command("/" + action, user, chat, store)
+        elif not self.is_member(store, user_id) and str(user_id) != self.owner(store):
+            self.run_command("/hjalp", user, chat, store)  # inte medlem: samma svar som för kommandon
+        elif action == "bevaka":
+            self.reply(chat, None, self.brand_page(0))
+        elif action == "mer":
+            rows = [[{"text": "💎 Koppla Discord", "callback_data": "m:discord"}, {"text": "💳 Prenumeration", "callback_data": "m:prenumeration"}],
+                    [{"text": "❓ Hjälp", "callback_data": "m:hjalp"}]]
+            if str(user_id) == self.owner(store):
+                rows.insert(0, [{"text": "🔗 Ansökningslänk", "callback_data": "m:lank"}, {"text": "💰 Betalinfo", "callback_data": "m:betalinfo"}])
+            self.reply(chat, None, Message("⚙️ Mer", ["Vad vill du göra?"], "", buttons=rows))
+        elif action in MENU_ASKS:
+            self.ask(action, user, chat, store)
+
+    def menu_text(self, text: str, msg: dict, chat: str, user_id, store: "Store") -> bool:
+        """Vanlig text i den privata chatten: en menyknapp, svaret på en fråga, en länk eller ett plagg. True = hanterat."""
+        user = msg.get("from") or {}
+        if not isinstance(user_id, int) or not text:
+            return False
+        if text in MENU_ACTIONS:
+            self.menu_action(MENU_ACTIONS[text], user, chat, store)
+            return True
+        if not self.is_member(store, user_id) and str(user_id) != self.owner(store):
+            return False
+        state = self.flow(user_id, store)
+        what = state.pop("ask", None)
+        if what in ("legit", "folj") and not item_id_in(text):
+            self.reply(chat, None, Message(MENU_ASKS[what][0], ["Jag hittar ingen Vinted-länk där. Kopiera länken från annonsen "
+                                                                "(Dela › Kopiera länk) och klistra in den här."], "", buttons=[]))
+            return True
+        if what in ("pris", "legit", "folj", "sald"):
+            self.set_flow(user_id, store)
+            self.run_command(f"/{what} {text}", user, chat, store)
+            return True
+        if what == "maxpris":
+            price = re.search(r"\d{2,6}", text.replace(" ", ""))
+            if not price or not state.get("q"):
+                self.reply(chat, None, Message("✍️ Eget maxpris", ["Skriv bara en siffra, t.ex. 650."], "", buttons=[]))
+                return True
+            state["max"] = int(price.group(0))
+            self.next_step(state, user, chat, store)
+            return True
+        if what == "bevaka":
+            rest, everything = split_watch_all(text)
+            rest, max_price = split_max_price(rest)
+            parsed = parse_watch(rest)
+            if not parsed:
+                self.reply(chat, None, Message("✍️ Annat märke", ["Skriv ett märke eller plagg, högst 40 tecken."], "", buttons=[]))
+                return True
+            state = {"q": parsed[0], "sizes": parsed[1]}
+            if parsed[1]:
+                state["sized"] = True
+            if max_price:
+                state["max"] = max_price
+            if everything and max_price:
+                state["mode"] = "allt"
+            self.next_step(state, user, chat, store)
+            return True
+        if item_id := item_id_in(text):
+            self.reply(chat, None, Message("🔗 Vad vill du göra med annonsen?", ["Välj här under."], "", buttons=[
+                [{"text": "🔍 Legitcheck", "callback_data": f"legit:{item_id}"}, {"text": "👀 Följ", "callback_data": f"m:foljid:{item_id}"}],
+                [{"text": "📝 Säljtext", "callback_data": f"sell:{item_id}"}]]))
+            return True
+        if words(text) and len(text) <= 40:
+            self.set_flow(user_id, store, text=text)
+            self.reply(chat, None, Message(f"🔎 {text}", ["Vad vill du göra?"], "", buttons=[
+                [{"text": "💰 Kolla priset", "callback_data": "m:fripris"}, {"text": "🔔 Bevaka", "callback_data": "m:fribevaka"}]]))
+            return True
+        return False
+
+    def watch_brands(self) -> list[str]:
+        """Märkena att välja bland: de som söks extra ofta först, sedan i bokstavsordning."""
+        shared = {str(v) for v in (self.cfg.get("brand_groups") or {}).values()}  # flikar som flera märken delar
+        hot = {n for b in brands_by_topic(self.searches, self.cfg).values() for n, h in b.items() if h}
+        return sorted((b for b in brand_topics(self.searches, self.cfg) if b not in shared), key=lambda b: (b not in hot, fold(b)))
+
+    def brand_page(self, page: int) -> Message:
+        brands, size = self.watch_brands(), self.BRANDS_PER_PAGE
+        pages = max(1, -(-len(brands) // size))
+        page = max(0, min(page, pages - 1))
+        shown = [{"text": b, "callback_data": f"b:m:{b}"[:60]} for b in brands[page * size:(page + 1) * size]]
+        rows = [shown[i:i + 3] for i in range(0, len(shown), 3)]
+        nav = ([{"text": "◀️ Fler", "callback_data": f"b:p:{page - 1}"}] if page else []) + (
+            [{"text": "Fler ▶️", "callback_data": f"b:p:{page + 1}"}] if page < pages - 1 else [])
+        return Message("🔔 Ny bevakning", ["Steg 1 – vilket märke? Finns det inte här trycker du på Annat märke."], "",
+                       buttons=rows + ([nav] if nav else []) + [[{"text": "✍️ Annat märke", "callback_data": "b:x"},
+                                                                 {"text": "✖️ Avbryt", "callback_data": "b:avbryt"}]])
+
+    def size_page(self, state: dict) -> Message:
+        """Storlekarna som passar märket: jeans har midjemått, skor skostorlekar, resten bokstäver."""
+        kinds = {t for t, b in brands_by_topic(self.searches, self.cfg).items() if state["q"] in b}
+        tags = {t: " ".join(fold(x) for x in v or []) for t, v in (self.cfg.get("topics") or {}).items()}
+        jeans, shoes = {t for t in kinds if "jeans" in tags.get(t, "")}, {t for t in kinds if "skor" in tags.get(t, "")}
+        groups = []
+        if not kinds or kinds - jeans - shoes:
+            groups.append([(x, x.lower()) for x in self.LETTER_SIZES])
+        if not kinds or jeans:
+            groups.append([(f"W{x}", x) for x in self.WAIST_SIZES])
+        if not kinds or shoes:
+            groups.append([(x, x) for x in self.SHOE_SIZES])
+        rows = []
+        for group in groups:
+            keys = [{"text": ("✅ " if value in state["sizes"] else "") + label, "callback_data": f"b:s:{value}"} for label, value in group]
+            rows += [keys[i:i + 5 if len(keys) != 6 else i + 3] for i in range(0, len(keys), 5 if len(keys) != 6 else 3)]
+        done = f"➡️ Klar ({len(state['sizes'])} valda)" if state["sizes"] else "➡️ Alla storlekar"
+        return Message(f"🔔 {state['q']}", ["Steg 2 – vilka storlekar? Tryck på en eller flera, och sedan på knappen längst ner."], "",
+                       buttons=rows + [[{"text": done, "callback_data": "b:s:klar"}], [{"text": "✖️ Avbryt", "callback_data": "b:avbryt"}]])
+
+    def step_page(self, state: dict) -> Message | None:
+        """Nästa fråga för bevakningen, eller None när allt är valt."""
+        if not state.get("sized"):
+            return self.size_page(state)
+        label = watch_label(state["q"], state["sizes"], state.get("max"))
+        cancel = [{"text": "✖️ Avbryt", "callback_data": "b:avbryt"}]
+        if "max" not in state:
+            prices = [{"text": f"{money(p)} kr", "callback_data": f"b:r:{p}"} for p in self.MAX_PRICES]
+            return Message(f"🔔 {label}", ["Steg 3 – vad är det mesta du vill betala?"], "",
+                           buttons=[prices[i:i + 3] for i in range(0, len(prices), 3)]
+                           + [[{"text": "✍️ Skriv eget", "callback_data": "b:r:eget"}, {"text": "Inget maxpris", "callback_data": "b:r:0"}], cancel])
+        if state["max"] and not state.get("mode"):
+            return Message(f"🔔 {label}", ["Steg 4 – vad vill du få?", "",
+                                          "📦 Allt = varje ny annons upp till maxpriset. Det kan bli många.",
+                                          "🎯 Bara bra fynd = det som ligger klart under vanligt pris."], "",
+                           buttons=[[{"text": "📦 Allt", "callback_data": "b:l:allt"}, {"text": "🎯 Bara bra fynd", "callback_data": "b:l:fynd"}], cancel])
+        return None
+
+    def next_step(self, state: dict, user: dict, chat: str, store: "Store", edit=None) -> None:
+        """Visar nästa steg (i samma meddelande om man tryckte på en knapp), eller sparar bevakningen."""
+        if page := self.step_page(state):
+            self.set_flow(user["id"], store, **state)
+            self.edit_or_reply(chat, edit, page)
+            return
+        self.set_flow(user["id"], store)
+        if edit:
+            self.edit_or_reply(chat, edit, Message(f"🔔 {watch_label(state['q'], state['sizes'], state.get('max') or None)}", ["Sparar …"], "", buttons=[]))
+        self.save_watch(state["q"], state["sizes"], state.get("max") or None, state.get("mode"), user, chat, store)
+
+    def edit_or_reply(self, chat: str, message_id, page: Message) -> None:
+        if message_id:
+            try:
+                self.tg("editMessageText", {"chat_id": chat, "message_id": message_id, "parse_mode": "HTML",
+                                            "text": f"<b>{escape(page.title)}</b>\n" + "\n".join(escape(x) for x in page.lines),
+                                            "reply_markup": {"inline_keyboard": page.buttons or []}})
+                return
+            except NotifyError as e:
+                if "not modified" in e.description.lower():
+                    return
+            except OSError:
+                pass
+        self.reply(chat, None, page)
+
+    def menu_button(self, query: dict, msg: dict, chat: str, data: str, store: "Store") -> None:
+        """Knapparna under menyns meddelanden: m: = en sak att göra, b: = stegen i en ny bevakning."""
+        user, message_id = query.get("from") or {}, msg.get("message_id")
+        user_id = user.get("id")
+        if not isinstance(user_id, int) or chat != str(user_id):  # bara i den egna privata chatten
+            self.answer(query, "")
+            return
+        self._owner_id = self.owner(store)
+        kind, _, value = data[2:].partition(":")
+        if data.startswith("m:"):
+            if kind == "bort":
+                removed = store.remove_follows(user_id, [int(value)]) if value.isdigit() else 0
+                self.answer(query, "Du följer den inte längre" if removed else "Den är redan borttagen")
+                self.edit_or_reply(chat, message_id, self.follow_list(user_id, store))
+                return
+            self.answer(query, "")
+            text = self.flow(user_id, store).get("text")
+            if kind == "foljid" and value.isdigit():
+                self.run_command(f"/folj https://www.{self.cfg['domain']}/items/{value}", user, chat, store)
+            elif kind in ("fripris", "fribevaka") and not text:
+                self.menu_action("pris" if kind == "fripris" else "bevaka", user, chat, store)
+            elif kind == "fripris":
+                self.run_command(f"/pris {text}", user, chat, store)
+            elif kind == "fribevaka":
+                self.set_flow(user_id, store, ask="bevaka")
+                self.menu_text(text, {"from": user}, chat, user_id, store)
+            else:
+                self.menu_action(kind, user, chat, store)
+            return
+        if not self.is_member(store, user_id) and str(user_id) != self.owner(store):
+            self.answer(query, "Bara för medlemmar i gruppen.")
+            return
+        self.answer(query, "")
+        state = self.flow(user_id, store)
+        state.pop("ask", None)
+        if kind == "avbryt":
+            self.set_flow(user_id, store)
+            self.edit_or_reply(chat, message_id, Message("✖️ Avbrutet", ["Tryck på en knapp längst ner när du vill göra något annat."], "", buttons=[]))
+        elif kind == "p":
+            self.edit_or_reply(chat, message_id, self.brand_page(int(value) if value.isdigit() else 0))
+        elif kind == "x":
+            self.ask("bevaka", user, chat, store)
+        elif kind == "m":
+            self.next_step({"q": value, "sizes": []}, user, chat, store, edit=message_id)
+        elif not state.get("q"):  # knapparna är gamla
+            self.edit_or_reply(chat, message_id, self.brand_page(0))
+        elif kind == "s":
+            if value == "klar":
+                state["sized"] = True
+            else:
+                state["sizes"] = [x for x in state["sizes"] if x != value] if value in state["sizes"] else state["sizes"] + [value]
+            self.next_step(state, user, chat, store, edit=message_id)
+        elif kind == "r" and value == "eget":
+            self.ask("maxpris", user, chat, store, **{k: v for k, v in state.items() if k != "ts"})
+        elif kind == "r":
+            self.next_step({**state, "max": int(value) if value.isdigit() else 0}, user, chat, store, edit=message_id)
+        elif kind == "l" and value in ("allt", "fynd"):
+            self.next_step({**state, "mode": value}, user, chat, store, edit=message_id)
+
     def watch_mode(self, query: dict, data: str, store: "Store") -> None:
         """📦 Allt / 🎯 Bara bra fynd under en egen bevakning."""
         user_id = (query.get("from") or {}).get("id")
+        if (gone := re.fullmatch(r"watch:bort:(\d+)", data)) and isinstance(user_id, int):
+            removed = store.remove_watches(user_id, [int(gone.group(1))])
+            self.answer(query, "Borttagen" if removed else "Den är redan borttagen")
+            self.edit_or_reply(str(user_id), (query.get("message") or {}).get("message_id"), self.watch_list(user_id, store))
+            return
         m = re.fullmatch(r"watch:(allt|fynd):(\d+)", data)
         if not m or not store.set_watch_mode(user_id, int(m.group(2)), m.group(1)):
             self.answer(query, "Bevakningen finns inte längre – skriv /bevakningar.")
@@ -4731,6 +5256,8 @@ class LegitListener:
                          "link_preview_options": {"is_disabled": True}}
         if buttons:
             payload["reply_markup"] = {"inline_keyboard": buttons}
+        elif not str(chat).startswith("-"):  # privat: knapparna längst ner hänger med
+            payload["reply_markup"] = menu_keyboard(bool(self._owner_id) and str(chat) == self._owner_id)
         if reply_to:
             payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
         if thread:
@@ -4873,6 +5400,7 @@ class DiscordListener:
         if time.monotonic() >= self.next_threads:
             self.next_threads = time.monotonic() + self.THREAD_CHECK
             self.check_purchases(store)
+            self.check_presses(store)
         return True
 
     # ---- Läs guiden först: ✅ under guiden i #guide låser upp resten av servern ----
@@ -4887,7 +5415,7 @@ class DiscordListener:
         message = store.get_setting("discord:gate:message")
         if not message:
             pins = self.api(self.token, "GET", f"/channels/{channel}/pins") or []
-            gate = next((m for m in pins if (m.get("author") or {}).get("bot") and GATE_MARK in str(m.get("content") or "")), None)
+            gate = next((m for m in pins if (m.get("author") or {}).get("bot") and GATE_MARK in discord_text(m)), None)
             if not gate:
                 return 0
             message = str(gate["id"])
@@ -4924,6 +5452,45 @@ class DiscordListener:
             log.info("Discord: släppte in %d som läst guiden.", len(new))
         return len(new)
 
+    # ---- 💳 och 🎫 under de fästa inläggen: samma sak som att skriva i kanalen ----
+
+    def check_presses(self, store: "Store") -> int:
+        """Den som trycker på emojin under det fästa inlägget får sin köptråd eller ticket. Trycket tas bort, så att
+        man kan trycka igen – och så att samma tryck aldrig räknas två gånger."""
+        done = 0
+        for role, emoji, start in (("köp-vip", BUY_EMOJI, self.buy_vip), ("support", TICKET_EMOJI, self.open_ticket)):
+            channel = self.channel(store, role)
+            if not channel:
+                continue
+            key = f"discord:press:{role}"
+            message = store.get_setting(key)
+            if not message:
+                pins = self.api(self.token, "GET", f"/channels/{channel}/pins") or []
+                ours = [m for m in pins if (m.get("author") or {}).get("bot") and emoji in discord_text(m)]
+                if not ours:
+                    continue
+                message = min((str(m["id"]) for m in ours), key=int)
+                store.set_setting(key, message)
+            path = f"/channels/{channel}/messages/{message}/reactions/{urllib.parse.quote(emoji)}"
+            try:
+                users = self.api(self.token, "GET", f"{path}?limit=100") or []
+            except NotifyError as e:
+                if e.status == 404:
+                    store.set_setting(key, "")  # inlägget borttaget – leta igen
+                    continue
+                raise
+            for user in users:
+                if user.get("bot"):
+                    continue
+                try:
+                    self.api(self.token, "DELETE", f"{path}/{user['id']}")
+                except NotifyError as e:
+                    log.warning("Discord: kunde inte ta bort ett tryck på knappen (%s)", e.status)
+                    continue  # annars skulle samma tryck räknas om och om igen
+                start({"author": user}, channel, store)
+                done += 1
+        return done
+
     # ---- Köp VIP i Discord (#köp-vip → privat tråd → skärmdump till ägaren i Telegram) ----
 
     THREAD_CHECK = 15        # sekunder mellan kollarna av köptrådarna
@@ -4941,10 +5508,11 @@ class DiscordListener:
         """Någon skrev i #köp-vip: öppna en privat tråd (bara personen och ägaren ser den) med pris och betalning."""
         author = message.get("author") or {}
         user, name = str(author.get("id")), str(author.get("global_name") or author.get("username") or "Någon")[:40]
-        try:  # kanalen ska vara tom – bara den fästa förklaringen
-            self.api(self.token, "DELETE", f"/channels/{channel}/messages/{message['id']}")
-        except NotifyError:
-            pass
+        if message.get("id"):  # (inget meddelande om personen tryckte på emojin)
+            try:  # kanalen ska vara tom – bara den fästa förklaringen
+                self.api(self.token, "DELETE", f"/channels/{channel}/messages/{message['id']}")
+            except NotifyError:
+                pass
         key = f"dpay:user:{user}"
         state = json.loads(store.get_setting(key) or "{}")
         if state.get("thread") and state.get("status") in ("betalar", "väntar"):
@@ -5011,10 +5579,11 @@ class DiscordListener:
         user, name = str(author.get("id")), str(author.get("global_name") or author.get("username") or "Någon")[:40]
         text = str(message.get("content") or "").strip()
         files = [str(a.get("url")) for a in message.get("attachments") or [] if a.get("url")]
-        try:  # kanalen ska vara tom – bara den fästa förklaringen
-            self.api(self.token, "DELETE", f"/channels/{channel}/messages/{message['id']}")
-        except NotifyError:
-            pass
+        if message.get("id"):  # (inget meddelande om personen tryckte på emojin)
+            try:  # kanalen ska vara tom – bara den fästa förklaringen
+                self.api(self.token, "DELETE", f"/channels/{channel}/messages/{message['id']}")
+            except NotifyError:
+                pass
         question = "\n".join(([f"> {line}" for line in text.splitlines()[:15]] if text else []) + files[:4])[:1500]
         key = f"ticket:user:{user}"
         state = json.loads(store.get_setting(key) or "{}")
@@ -5847,10 +6416,12 @@ class Bot:
                         self.remove_unwatched_deals(notifier)
                         self.maybe_restore(notifier)
                         notifier.prepare_topics(self.topic_names())
-                        notifier.post_info(self.info_pages(), locked={"👋 Välkommen", "📖 Start här",
+                        notifier.post_info(self.info_pages(), buttons=self.info_buttons(), locked={"👋 Välkommen", "📖 Start här",
+                                                                      str(self.cfg.get("commands_topic") or ""),
                                                                       str(self.cfg.get("stats_topic") or ""),
                                                                       str(self.cfg.get("resell_topic") or ""),
                                                                       str(self.cfg.get("bargain_topic") or "")})
+                        notifier.set_icons(topic_icons(self.cfg))
                     except Exception as e:  # ämnena får aldrig stoppa sökningarna
                         log.warning("Telegram: kunde inte förbereda ämnena (%s) – fortsätter", type(e).__name__)
         try:
@@ -6094,7 +6665,9 @@ class Bot:
         """Text (HTML) för flikarna "👋 Välkommen" och "📖 Start här"."""
         if not self.cfg.get("info_topics", True):
             return {}
-        pages = {"👋 Välkommen": welcome_text(), "📖 Start här": guide_text(self.searches, self.cfg)}
+        pages = {"👋 Välkommen": welcome_text(self.cfg), "📖 Start här": guide_text(self.searches, self.cfg)}
+        if commands := self.cfg.get("commands_topic"):
+            pages[str(commands)] = commands_text(self.cfg)
         if chat := self.cfg.get("chat_topic"):
             pages[str(chat)] = chat_text()
         if (stats := self.cfg.get("stats_topic")) and self.store:
@@ -6108,6 +6681,15 @@ class Bot:
         if bargain := self.cfg.get("bargain_topic"):
             pages[str(bargain)] = bargain_text(self.cfg)
         return pages
+
+    def info_buttons(self) -> dict[str, list]:
+        """Länkknappar under infotexterna: öppnar boten privat, direkt på rätt sak."""
+        name = (self.store.get_setting("bot:username") if self.store else "") or ""
+        rows = {"👋 Välkommen": ("meny", "bevaka"), "📖 Start här": ("meny", "bevaka"),
+                self.cfg.get("commands_topic"): ("bevaka", "bevakningar", "pris", "legit", "folj", "foljer", "sald", "topplista"),
+                self.cfg.get("resell_topic"): ("bevaka", "pris"), self.cfg.get("wins_topic"): ("sald", "topplista"),
+                self.cfg.get("bargain_topic"): ("bevaka",)}
+        return {str(topic): menu_links(name, *actions) for topic, actions in rows.items() if topic and name}
 
     def maybe_bargain(self, item: Item, search: Search) -> bool:
         """Plagg klart under vanligt pris som inte räcker för att sälja vidare: till fliken 🛍️ Eget bruk (utan ljud)."""
@@ -6218,7 +6800,7 @@ class Bot:
             return False
         self.store.set_setting(key, channel)
         try:
-            discord_api(token, "POST", f"/channels/{channel}/messages", {"embeds": [discord_embed(msg)]})
+            discord_api(token, "POST", f"/channels/{channel}/messages", discord_payload(msg))
         except NotifyError as e:
             if e.status == 404:
                 self.store.set_setting(key, "")  # kanalen borttagen – leta igen nästa gång
@@ -6349,11 +6931,9 @@ class Bot:
         if not channel:
             return False
         for msg in discord_api(token, "GET", f"/channels/{channel}/pins") or []:
-            text = str(msg.get("content") or "")
-            if (msg.get("author") or {}).get("bot") and VIP_COUNT_LINE.search(text):
-                new = VIP_COUNT_LINE.sub(vip_count_text(count), text, count=1)
-                if new != text:
-                    discord_api(token, "PATCH", f"/channels/{channel}/messages/{msg['id']}", {"content": new})
+            if (msg.get("author") or {}).get("bot") and VIP_COUNT_LINE.search(discord_text(msg)):
+                if edit := discord_edited(msg, lambda text: VIP_COUNT_LINE.sub(vip_count_text(count), text, count=1)):
+                    discord_api(token, "PATCH", f"/channels/{channel}/messages/{msg['id']}", edit)
                 return True
         return False
 
@@ -6895,7 +7475,8 @@ class Bot:
             return False
         return True
 
-    TUNE_MIN, TUNE_MAX = 0.8, 1.5  # vinstgränsen kan bli 80–150 % av den i config.yaml
+    TUNE_MIN, TUNE_MAX = 0.8, 1.25  # vinstgränsen kan bli 80–125 % av den i config.yaml
+    TUNE_RARE = 28                  # färre fynd än så på två veckor (2 om dagen) = ett märke som får få fynd
 
     def apply_tuning(self) -> None:
         """Sätter varje sökings vinstgräns till config.yaml-värdet gånger den sparade justeringen."""
@@ -6920,11 +7501,12 @@ class Bot:
         """En gång per dygn: fynd som sällan säljs inom ett dygn höjer sökningens vinstgräns (färre, bättre fynd);
         fynd som säljs på minuter sänker den lite (fler fynd i det som går åt). En höjd gräns går tillbaka mot
         config.yaml när fynden säljs bra igen, eller när den gett för få fynd för att säga något – annars fastnar
-        den i taket. Väljer också vilka sökningar som ska köras extra ofta: där mest vinst försvinner snabbt."""
+        den i taket. Märken med få fynd går tillbaka direkt: där får en höjd gräns fliken att stå tom.
+        Väljer också vilka sökningar som ska köras extra ofta: där mest vinst försvinner snabbt."""
         if not self.cfg.get("auto_tune", True) or self.dry_run or not self.store:
             return []
         now = now or datetime.now(STOCKHOLM)
-        today = now.date().isoformat() + ":v2"               # v2: gränsen kan gå tillbaka – räkna om direkt
+        today = now.date().isoformat() + ":v3"               # v3: lägre tak, och få fynd = tillbaka direkt – räkna om nu
         if self.store.get_setting("tune:last") == today:
             return []
         self.store.set_setting("tune:last", today)
@@ -6933,18 +7515,20 @@ class Bot:
         for search in self.searches:
             deals, sold, median = self.store.search_outcomes(search.name, until - 14 * 86400, until)
             key = f"tune:{search.name}"
-            factor = float(self.store.get_setting(key) or 1)
+            stored = float(self.store.get_setting(key) or 1)
+            factor = min(self.TUNE_MAX, stored)
+            new = factor
             if deals >= 5 and sold / deals < 0.2:
                 new = min(self.TUNE_MAX, factor * 1.1)       # fynden blir liggande: kräv mer vinst
             elif sold >= 3 and sold / deals >= 0.6 and median is not None and median <= 1800:
                 new = max(self.TUNE_MIN, factor * 0.95)      # allt går åt på minuter: släpp fram lite fler
                 if factor > 1:
                     new = min(new, max(1.0, factor * 0.9))
-            elif factor > 1 and (deals < 5 or sold / deals >= 0.35):
-                new = max(1.0, factor * 0.9)                 # säljs bra, eller för få fynd: tillbaka mot config.yaml
-            else:
-                continue
-            if abs(new - factor) > 1e-9:
+            elif factor > 1 and deals < self.TUNE_RARE:
+                new = 1.0                                    # få fynd som inte blir liggande: tillbaka direkt
+            elif factor > 1 and sold / deals >= 0.35:
+                new = max(1.0, factor * 0.9)                 # säljs bra: tillbaka mot config.yaml, lite i taget
+            if abs(new - stored) > 1e-9:
                 self.store.set_setting(key, f"{new:.3f}")
                 changed.append(search.name)
         slots = [s.name for s in self.searches if (s.hot if s.base_hot is None else s.base_hot)]

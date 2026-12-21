@@ -311,7 +311,8 @@ var halvtimme.
 
 **🎯 Självjustering.** En gång per dygn höjer boten vinstgränsen för sökningar vars fynd
 sällan säljs inom ett dygn, och sänker den lite där allt säljs på minuter (`auto_tune`). En
-höjd gräns går tillbaka när fynden säljs bra igen eller blev för få. Boten väljer också vilka
+höjd gräns går tillbaka när fynden säljs bra igen, och direkt för märken med färre än två fynd om
+dagen. Gränsen hålls mellan 80 och 125 % av `min_profit`. Boten väljer också vilka
 sökningar som körs extra ofta: där mest vinst försvinner inom två timmar.
 
 **⚡ / 🐢 i fynden.** När en sökning har minst åtta fynd den senaste månaden står det i fyndet
@@ -407,6 +408,12 @@ kopieras har en egen varning. Redan sålda annonser skickas inte alls. Tryck på
 *🔍 Legitcheck* för hela bedömningen. Stängs av med `deal_risk: false`.
 
 **🔔 Egna bevakningar.** Alla i gruppen kan få fynd i ett visst märke privat:
+
+**Knappar i stället för kommandon.** I den privata chatten med boten ligger en knappmeny längst ner
+(tryck *Starta*, eller skriv `/meny` om den inte syns): 🔔 Bevaka, 📋 Mina bevakningar, 👀 Följ, 💰 Prischeck,
+🔍 Legitcheck, 📝 Säljtext och ⚙️ Mer. Man kan också bara klistra in en Vinted-länk eller skriva ett
+plagg, så frågar boten vad den ska göra. Den låsta fliken *🤖 Kommandon* (`commands_topic`) visar allt, med
+knappar som öppnar chatten på rätt ställe. Kommandona nedan fungerar som förut.
 
 - `/bevaka Moncler` – alla Moncler-fynd
 - `/bevaka Stone Island L` – bara storlek L (flera storlekar: `M/L`)
@@ -505,7 +512,8 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   ger halva priset första perioden. Medlemmen ändrar kort eller avslutar med `/prenumeration`. Var 6:e
   timme kollar boten prenumerationerna och tar bort den vars prenumeration avslutats eller inte betalats.
   Ingen server eller webhook behövs. Swish via `/betalinfo` finns kvar bredvid.
-- **💳 Köp VIP i Discord:** i #köp-vip skriver man *köp*. Boten tar bort meddelandet och öppnar
+- **💳 Köp VIP i Discord:** i #köp-vip trycker man på 💳 under det fästa inlägget, eller skriver *köp*.
+  På samma sätt öppnar 🎫 i #support en ticket. Boten tar bort meddelandet och öppnar
   en privat tråd (bara köparen och du ser den) med priset från `/betalinfo`. Köparen skickar en
   skärmdump på betalningen i tråden, och den kommer till din ansökningschatt i Telegram med
   ✅ Godkänn och ❌ Neka. Godkänner du skapar boten en inbjudan till gruppen som fungerar en gång

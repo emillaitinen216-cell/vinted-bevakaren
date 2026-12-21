@@ -3,6 +3,7 @@ import http.client
 import io
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import time
@@ -1430,7 +1431,7 @@ class StripeTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.listener = vb.LegitListener(TOKEN, self.db, make_cfg(), [], LEGIT_TIPS, fixed_chat=self.GROUP,
-                                         api=LegitTelegram(), client=FakeListingClient())
+                                         api=LegitTelegram(), client=FakeListingClient(listing_page(42424242)))
         self.listener.stripe_client = vb.Stripe("sk_test", make_cfg(), api=self.fake)
         self.store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
 
@@ -1608,7 +1609,9 @@ class LegitListenerTests(unittest.TestCase):
         self.poll(tg_msg(12, int(self.GROUP), "/hjalp", 7, 100, chat_type="supergroup"),
                   tg_msg(13, int(self.GROUP), "/legit", 8, 100, chat_type="supergroup"))
         self.assertEqual(len(self.sent), 2)
-        self.assertTrue(all("Skriv /legit följt av en länk" in p["text"] for _, p in self.sent))
+        self.assertIn("/pris Moncler Maya", self.sent[0][1]["text"])               # i gruppen: bara det som skrivs där
+        self.assertNotIn("/avfölj", self.sent[0][1]["text"])
+        self.assertIn("Skriv /legit följt av en länk", self.sent[1][1]["text"])
         self.assertEqual(self.client.calls, [])
 
     def test_vinted_problems_are_explained(self):
@@ -1694,6 +1697,8 @@ class FakeBotApi:
                 self.lost_thread = False
                 raise vb.NotifyError(400, json.dumps({"description": "Bad Request: message thread not found"}))
             return {"ok": True, "result": {"message_id": next(self.message_ids), "chat": {"id": int(payload["chat_id"])}}}
+        if method == "getForumTopicIconStickers":
+            return {"ok": True, "result": [{"emoji": e, "custom_emoji_id": f"id{n}"} for n, e in enumerate("🎉📚🤖🗣📈💰🎓🏆🛍🔥")]}
         return {"ok": True, "result": True}
 
     def made(self, method):
@@ -1823,12 +1828,34 @@ class GroupFeatureTests(unittest.TestCase):
         bot.run_cycle()
         bot.run_cycle()
         self.assertEqual([p["name"] for p in api.made("createForumTopic")],
-                         ["👋 Välkommen", "📖 Start här", "💬 Snack", "📊 Statistik", "💰 Prischeck", "📈 Resell Guide", "🏆 Vinster", "🛍️ Eget bruk", "Dunjackor", "Jackor", "Jeans",
+                         ["👋 Välkommen", "📖 Start här", "🤖 Kommandon", "💬 Snack", "📊 Statistik", "💰 Prischeck", "📈 Resell Guide", "🏆 Vinster", "🛍️ Eget bruk", "Dunjackor", "Jackor", "Jeans",
                           "Tröjor & skjortor", "Byxor & shorts", "⭐ Dagens bästa"])
         self.assertEqual(len(api.made("getChat")), 2)            # en gång per varv
         self.assertEqual(api.made("sendPhoto"), [])
-        self.assertEqual([p["message_thread_id"] for p in api.made("sendMessage")], [500, 501, 502, 503, 504, 505, 506, 507])  # en gång
-        self.assertEqual([p["message_thread_id"] for p in api.made("closeForumTopic")], [500, 501, 503, 505, 507])  # Snack, Prischeck och Vinster är öppna
+        self.assertEqual([p["message_thread_id"] for p in api.made("sendMessage")], [500, 501, 502, 503, 504, 505, 506, 507, 508])  # en gång
+        self.assertEqual([p["message_thread_id"] for p in api.made("closeForumTopic")], [500, 501, 502, 504, 506, 508])  # Snack, Prischeck och Vinster är öppna
+
+    def test_topics_get_real_icons_once(self):
+        api = FakeBotApi()
+        bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [self.notifier(api)])
+        for _ in range(3):
+            bot.run_cycle()
+        edits = {p["name"]: p["icon_custom_emoji_id"] for p in api.made("editForumTopic")}
+        self.assertEqual(len(api.made("editForumTopic")), len(edits))              # en gång per flik
+        self.assertEqual((edits["Prischeck"], edits["Start här"], edits["Jeans"]), ("id5", "id1", "id9"))  # utan emojin i namnet
+        self.assertEqual(edits["Statistik"], "id4")                                # 📊 finns inte – då 📈
+        self.assertNotIn("Dagens bästa", edits)                                    # ingen passande ikon: fliken lämnas
+        self.assertEqual(self.store.get_setting(f"topic:{self.GROUP}:💰 Prischeck"), "505")  # boten hittar fliken ändå
+
+    def test_info_topics_have_buttons_that_open_the_bot(self):
+        api = FakeBotApi()
+        self.store.set_setting("bot:username", "fyndbot")
+        vb.Bot(self.cfg, [], FakeClient(), self.store, [self.notifier(api)]).run_cycle()
+        post = next(p for p in api.made("sendMessage") if "Styr boten med knappar" in p["text"])
+        links = [b["url"] for row in post["reply_markup"]["inline_keyboard"] for b in row]
+        self.assertEqual(links[0], "https://t.me/fyndbot?start=bevaka")
+        self.assertEqual(len(links), 8)
+        self.assertLessEqual(len(post["text"]), 4096)
 
     def test_info_topics_are_written_once_pinned_locked_and_updated(self):
         api = FakeBotApi()
@@ -2013,7 +2040,7 @@ class GroupFeatureTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         listener = vb.LegitListener(TOKEN, self.db, self.cfg, [], LEGIT_TIPS, fixed_chat=self.GROUP,
-                                    api=telegram, client=FakeListingClient())
+                                    api=telegram, client=FakeListingClient(listing_page(42424242)))
         keyboard = [[{"text": "Öppna på Vinted", "url": f"{BASE}/items/42"},
                      {"text": "🔍 Legitcheck", "callback_data": "legit:42"}],
                     [{"text": "🙋 Jag tar den", "callback_data": "claim:42"}]]
@@ -2119,7 +2146,7 @@ class GroupFeatureTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         listener = vb.LegitListener(TOKEN, self.db, self.cfg, [], LEGIT_TIPS, fixed_chat=self.GROUP,
-                                    api=telegram, client=FakeListingClient())
+                                    api=telegram, client=FakeListingClient(listing_page(42424242)))
         keyboard = [[{"text": "🙋 Jag tar den", "callback_data": "claim:42"}]]
         telegram.updates = [[self.claim_query(1, 7, "Emil", keyboard)]]
         listener.poll(self.store)
@@ -2144,7 +2171,7 @@ class GroupFeatureTests(unittest.TestCase):
         telegram = LegitTelegram()
         with mock.patch.object(vb, "http_post_json") as post:
             listener = vb.LegitListener(TOKEN, self.db, self.cfg, [], LEGIT_TIPS, fixed_chat=self.GROUP,
-                                        api=telegram, client=FakeListingClient())
+                                        api=telegram, client=FakeListingClient(listing_page(42424242)))
             query = self.claim_query(1, 7, "Emil", [])
             query["callback_query"]["message"]["chat"]["id"] = -999
             telegram.updates = [[query]]
@@ -2391,6 +2418,142 @@ class MembersTelegram(LegitTelegram):
         return super().__call__(token, method, params, timeout)
 
 
+class ButtonMenuTests(unittest.TestCase):
+    """Knapparna i den privata chatten: allt ska gå utan att skriva kommandon."""
+    GROUP = "-1001"
+
+    def setUp(self):
+        self.cfg, self.searches = vb.load_config(Path(vb.HERE / "config.yaml"))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / "bot.db"
+        self.store = vb.Store(self.db)
+        self.addCleanup(self.store.db.close)
+        self.store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
+        self.sent, self.n = [], 0
+
+        def post(url, payload, timeout=20):
+            self.sent.append((url.rsplit("/", 1)[1], payload))
+            return {"ok": True, "result": {"message_id": 50}}
+        patcher = mock.patch.object(vb, "http_post_json", side_effect=post)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.listener = vb.LegitListener(TOKEN, self.db, self.cfg, self.searches, {}, fixed_chat=self.GROUP,
+                                         api=MembersTelegram((1, 7)), client=FakeListingClient(listing_page(42424242)))
+        self.listener.username = "fyndbot"
+
+    def say(self, text, user=7):
+        self.n += 1
+        self.sent.clear()
+        self.listener.last_command.clear()                                         # spamskyddet testas för sig
+        self.listener.handle(tg_msg(self.n, user, text, user, 100), self.store)
+        return self.sent[-1][1] if self.sent else None
+
+    def press(self, data, user=7, chat=None):
+        self.sent.clear()
+        self.listener.handle({"callback_query": {"id": "q", "from": {"id": user, "first_name": "Kim"}, "data": data,
+                                                 "message": {"message_id": 50, "chat": {"id": chat or user, "type": "private"}}}}, self.store)
+        return self.sent[-1][1] if self.sent else None
+
+    @staticmethod
+    def buttons(payload):
+        return {b["text"]: b["callback_data"] for row in payload["reply_markup"]["inline_keyboard"] for b in row if "callback_data" in b}
+
+    def test_new_watch_with_only_buttons(self):
+        page = self.say("🔔 Ny bevakning")
+        self.assertIn("Moncler", self.buttons(page))
+        self.assertTrue(all(len(d.encode()) <= 64 for d in self.buttons(page).values()))  # Telegrams gräns
+        self.assertNotIn("Superdry", self.buttons(page))
+        page = self.press("b:p:2")
+        self.assertEqual(self.sent[-1][0], "editMessageText")                      # samma meddelande byts
+        page = self.press(self.buttons(page)["Superdry"])
+        self.assertEqual([b for b in self.buttons(page) if b.startswith("W")], [])  # tröjor: inga midjemått
+        self.press("b:s:m")
+        page = self.press("b:s:l")
+        self.assertIn("✅ L", self.buttons(page))
+        self.press("b:s:m")                                                        # ångrar M
+        page = self.press("b:s:klar")
+        self.assertIn("Steg 3", page["text"])
+        page = self.press("b:r:150")
+        self.assertIn("📦 Allt", self.buttons(page))
+        page = self.press("b:l:allt")
+        self.assertIn("alla nya annonser som kostar högst 150 kr", page["text"])
+        ((i, _, query, sizes),) = self.store.watches(7)
+        self.assertEqual((query, sizes, self.store.watch_max_prices(7)[i], self.store.watch_modes()[i]), ("Superdry", ["l"], 150, "allt"))
+        page = self.press("b:l:fynd")                                              # gammal knapp: börjar om, sparar inget nytt
+        self.assertIn("Steg 1", page["text"])
+        self.assertEqual(self.store.watch_modes()[i], "allt")
+
+    def test_other_brand_and_own_price_are_typed_without_commands(self):
+        self.say("🔔 Ny bevakning")
+        self.press("b:x")
+        page = self.say("Carhartt")
+        self.assertIn("W32", self.buttons(page))                                    # okänt märke: alla sorters storlekar
+        self.press("b:s:klar")
+        self.press("b:r:eget")
+        self.assertIn("Skriv bara en siffra", self.say("billigt")["text"])
+        page = self.say("650 kr")
+        self.assertIn("max 650 kr", page["text"])
+        self.press("b:l:fynd")
+        self.assertEqual(list(self.store.watch_max_prices(7).values()), [650])
+        self.press("b:x")
+        self.assertIn("Steg 4", self.say("Nike Dunk 43 max 400")["text"])           # allt på en gång går också
+
+    def test_every_brand_button_matches_the_group(self):
+        for brand in self.listener.watch_brands():
+            self.assertLessEqual(len(f"b:m:{brand}".encode()), 60)
+            if brand != "Nike":                                                    # gruppen har bara Nike Shox
+                self.assertTrue(vb.covered_by_group(brand, self.searches), brand)
+
+    def test_lists_have_delete_buttons(self):
+        i = self.store.add_watch(7, "Moncler", ["l"], 900)
+        page = self.say("📋 Mina bevakningar")
+        self.assertEqual(self.buttons(page)["1. Byt till 📦"], f"watch:allt:{i}")
+        self.press(f"watch:bort:{i}", user=1)                                       # någon annans
+        self.assertEqual(len(self.store.watches(7)), 1)
+        self.assertIn("Du har inga bevakningar", self.press(f"watch:bort:{i}")["text"])
+        self.store.add_follow(7, 42, "Moncler Maya", 900)
+        page = self.say("📌 Jag följer")
+        self.assertIn("inga annonser", self.press(self.buttons(page)["🗑 Ta bort 1"])["text"])
+
+    def test_price_link_and_sale_without_commands(self):
+        self.assertIn("Vilket plagg?", self.say("💰 Prischeck")["text"])
+        with mock.patch.object(self.listener, "price_check") as price:
+            self.say("Moncler Maya")
+            self.assertEqual(price.call_args[0][0], "Moncler Maya")
+            page = self.say("Barbour Bedale")                                       # utan att trycka först
+            self.press(self.buttons(page)["💰 Kolla priset"])
+            self.assertEqual(price.call_args[0][0], "Barbour Bedale")
+        page = self.say("https://www.vinted.se/items/42424242-jacka")
+        self.assertEqual(self.buttons(page)["🔍 Legitcheck"], "legit:42424242")
+        self.press(self.buttons(page)["👀 Följ"])
+        self.assertEqual([f[0] for f in self.store.follows(7)], [42424242])
+        self.say("💸 Sålt ett plagg")
+        self.assertIn("+750 kr", self.say("1200 450")["text"])
+        self.say("🔍 Legitcheck")
+        self.assertIn("ingen Vinted-länk", self.say("hej")["text"])
+
+    def test_deep_links_owner_and_strangers(self):
+        self.assertIn("Steg 1", self.say("/start bevaka")["text"])
+        self.assertIn("Vilket plagg?", self.say("/start pris")["text"])
+        self.assertNotIn("Ansökningar", json.dumps(self.say("/meny")["reply_markup"], ensure_ascii=False))
+        self.assertIn("Ansökningar", json.dumps(self.say("/meny", user=1)["reply_markup"], ensure_ascii=False))
+        self.assertNotIn("Betalinfo", json.dumps(self.say("⚙️ Mer")["reply_markup"], ensure_ascii=False))
+        self.assertIsNone(self.say("Moncler Maya", user=99))                        # främlingar: tyst som förut
+        self.assertIn("Bara för medlemmar", self.say("🔔 Ny bevakning", user=99)["text"])
+        self.assertIsNone(self.press("b:m:Moncler", user=99))
+        self.assertIsNone(self.press("m:bevaka", user=7, chat=8))                   # någon annans chatt
+
+    def test_menus_only_show_what_works_there(self):
+        menus = {json.loads(m.get("scope", '{"type": "default"}'))["type"]: [c["command"] for c in json.loads(m["commands"])]
+                 for m in vb.command_menus("1")}
+        self.assertNotIn("bevaka", menus["all_group_chats"])
+        self.assertIn("tiktok", menus["chat"])
+        self.assertNotIn("tiktok", menus["all_private_chats"])
+        for names in menus.values():
+            self.assertTrue(all(re.fullmatch(r"[a-z0-9_]{1,32}", n) for n in names))
+
+
 class MoreGroupFeatureTests(unittest.TestCase):
     """Kopierisk i fynden, toppmärken, tyst natt, veckorapport och egna bevakningar."""
     GROUP = "-1001"
@@ -2611,7 +2774,7 @@ class MoreGroupFeatureTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         listener = vb.LegitListener(TOKEN, self.db, self.cfg, [], LEGIT_TIPS, fixed_chat=self.GROUP,
-                                    api=self.api, client=FakeListingClient())
+                                    api=self.api, client=FakeListingClient(listing_page(42424242)))
         listener.username = "fyndbot"
         return listener
 
@@ -2641,7 +2804,8 @@ class MoreGroupFeatureTests(unittest.TestCase):
         self.assertEqual([p["chat_id"] for _, p in self.sent], ["7", "99"])    # främlingen får bara en hänvisning
         self.assertIn("Bara för medlemmar", self.sent[-1][1]["text"])
         self.say(listener, 4, 7, "/start", user=7, chat_type="private")
-        self.assertIn("/bevaka Moncler – alla Moncler-fynd", self.sent[-1][1]["text"])
+        self.assertIn("Tryck på en knapp längst ner", self.sent[-1][1]["text"])
+        self.assertIn("🔔 Ny bevakning", json.dumps(self.sent[-1][1]["reply_markup"]["keyboard"], ensure_ascii=False))
 
     def test_list_and_remove_watches(self):
         listener = self.listener()
@@ -2852,25 +3016,29 @@ class TuneAndFollowTests(unittest.TestCase):
         self.assertEqual(sorted(changed), ["Slö", "Snabb"])
         self.assertEqual((slow.min_profit, fast.min_profit, quiet.min_profit), (110, 95, 100))
         self.assertEqual(bot.auto_tune(today.replace(hour=18)), [])      # en gång per dygn
-        for day in range(1, 10):                                          # taket: högst 150 %
+        for day in range(1, 10):                                          # taket: högst 125 %
             bot.auto_tune(today + vb.timedelta(days=day))
-        self.assertEqual(slow.min_profit, 150)
+        self.assertEqual(slow.min_profit, 125)
         self.assertEqual(vb.Bot(make_cfg(auto_tune=False), [slow], FakeClient(), self.store, []).auto_tune(), [])
 
     def test_raised_limit_goes_back_when_deals_sell_or_are_too_few(self):
-        good, few, slow, middle = (make_search(self.cfg, name=n, min_profit=100) for n in ("Bra", "Få", "Slö", "Mitten"))
+        good, few, slow, middle, many = (make_search(self.cfg, name=n, min_profit=100)
+                                         for n in ("Bra", "Få", "Slö", "Mitten", "Många"))
         for i in range(6):
             self.deal("Bra", 100 + i, sold_after=7200 if i < 3 else None)      # 50 % sålda, men inte på minuter
             self.deal("Slö", 200 + i)
         for i in range(8):
             self.deal("Mitten", 300 + i, sold_after=7200 if i < 2 else None)   # 25 %: lagom
-        for s in (good, few, slow, middle):
+        for i in range(40):                                                    # många fynd: ett steg i taget
+            self.deal("Bra", 400 + i, sold_after=7200 if i < 20 else None)
+            self.deal("Många", 500 + i, sold_after=7200 if i < 10 else None)   # många som säljs lagom: kvar
+        for s in (good, few, slow, middle, many):
             self.store.set_setting(f"tune:{s.name}", "1.500")
-        bot = vb.Bot(self.cfg, [good, few, slow, middle], FakeClient(), self.store, [])
+        bot = vb.Bot(self.cfg, [good, few, slow, middle, many], FakeClient(), self.store, [])
         today = datetime.now(vb.STOCKHOLM).replace(hour=12, minute=0, second=0, microsecond=0)
         with self.assertLogs("vinted-bot", "INFO"):
-            self.assertEqual(sorted(bot.auto_tune(today)), ["Bra", "Få"])
-        self.assertEqual([s.min_profit for s in (good, few, slow, middle)], [135, 135, 150, 150])
+            self.assertEqual(sorted(bot.auto_tune(today)), ["Bra", "Få", "Mitten", "Många", "Slö"])
+        self.assertEqual([s.min_profit for s in (good, few, slow, middle, many)], [112, 100, 125, 100, 125])
         with self.assertLogs("vinted-bot", "INFO"):
             for day in range(1, 8):
                 self.store.set_setting("tune:last", "")
@@ -3515,7 +3683,7 @@ class TagEveryoneTests(unittest.TestCase):
 
         self.api = AdminTelegram()
         self.listener = vb.LegitListener(TOKEN, self.db, make_cfg(), [], LEGIT_TIPS, fixed_chat=self.GROUP,
-                                         api=self.api, client=FakeListingClient())
+                                         api=self.api, client=FakeListingClient(listing_page(42424242)))
 
     def say(self, update_id, text, user, name):
         msg = tg_msg(update_id, int(self.GROUP), text, user, 100, chat_type="supergroup")
@@ -4034,9 +4202,12 @@ class DiscordSetupTests(unittest.TestCase):
                 channel["permission_overwrites"] = [o for o in channel.get("permission_overwrites") or []
                                                     if o["id"] != parts[4]] + [{"id": parts[4], **payload}]
             if method == "PUT" and "/reactions/" in path and path.endswith("/@me") and parts[4] in messages:
-                messages[parts[4]]["reactions"] = [{"me": True}]
+                messages[parts[4]].setdefault("reactions", []).append(
+                    {"me": True, "emoji": {"name": vb.urllib.parse.unquote(parts[6])}})
             if method == "PATCH" and len(parts) == 5 and parts[3] == "messages":
-                messages[parts[4]]["content"] = payload["content"]
+                messages[parts[4]].update(payload)
+            if method == "GET" and len(parts) == 5 and parts[3] == "messages":
+                return messages.get(parts[4])
             if method == "PATCH" and path == "/guilds/9/roles/9":
                 made_lists["/guilds/9/roles"][0]["permissions"] = payload["permissions"]
             if method == "POST":
@@ -4075,20 +4246,70 @@ class DiscordSetupTests(unittest.TestCase):
                                                          str(discord_setup.READ_ONLY)))
         rules = [p["name"] for m, path, p in calls if path.endswith("/auto-moderation/rules") and m == "POST"]
         self.assertEqual(rules, ["Spam", "Massnämningar", "Bedrägerilänkar", "Grova ord"])
-        posts = [p["content"] for m, path, p in calls if m == "POST" and path.endswith("/messages")]
-        vip = next(t for t in posts if "Ansök här" in t)
+        sent = [p for m, path, p in calls if m == "POST" and path.endswith("/messages")]
+        self.assertTrue(all(p["embeds"] and not p["content"] for p in sent))       # allt i rutor
+        posts = [vb.discord_text(p) + json.dumps(p["components"]) for p in sent]
+        vip = next(t for t in posts if "Ansök i Telegram" in t)
         guide = posts[:3]                                                  # #guide skapas först
-        self.assertTrue(guide[0].startswith("# 📖 VintedSnipes"))
-        self.assertEqual(len(guide), 3)                                    # guiden i #guide: tre fästa meddelanden
-        self.assertTrue(all(len(t) <= 2000 for t in guide))
+        self.assertTrue(guide[0].startswith("📖 VintedSnipes"))
+        self.assertTrue(all(len(t) <= 5500 for t in posts))                # Discords gräns: 6000 tecken per inlägg
+        self.assertFalse(any(p["components"] for p in sent[:4]))           # kanalerna syns inte förrän man tryckt ✅
         self.assertNotIn("<#köp-vip>", "".join(guide))                     # kanallänkarna är riktiga
         self.assertIn("https://t.me/+ansok", vip)
         self.assertNotIn("<#sålda-fynd>", vip)                              # blev en riktig kanallänk
         self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/pins/" in c[1]]), len(posts))  # alla fästs
-        self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/reactions/" in c[1]]), len(vb.REACTION_ROLES) + 1)  # + ✅ under guiden
+        self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/reactions/" in c[1]]), len(vb.REACTION_ROLES) + 3)  # + ✅ i guiden, 💳 och 🎫
         calls.clear()
-        self.assertEqual(discord_setup.build("tok", None, "", api=api, pause=0), [])    # andra gången: inget nytt
+        self.assertEqual(discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0), [])  # andra gången: inget nytt
         self.assertEqual([c for c in calls if c[0] != "GET"], [])
+
+    def test_old_plain_texts_become_cards_and_other_pins_are_left_alone(self):
+        import discord_setup
+        api, calls = self.fake_discord([{"id": "58", "type": 0, "name": "guide"}, {"id": "59", "type": 0, "name": "regler"}])
+        old = [api("tok", "POST", "/channels/58/messages", {"content": t, "flags": 4})
+               for t in ("# Guiden\n💎 **Just nu 23 VIP-medlemmar** i gruppen.", "två", "tre", f"## ✅ {vb.GATE_MARK}")]
+        rules = api("tok", "POST", "/channels/59/messages", {"content": "gamla regler", "flags": 4})
+        theirs = api("tok", "POST", "/channels/59/messages", {"content": "ägarens eget"})
+        theirs["author"] = {"id": "1"}
+        for channel, m in [("58", m) for m in old] + [("59", theirs), ("59", rules)]:
+            api("tok", "PUT", f"/channels/{channel}/pins/{m['id']}")
+        calls.clear()
+        with mock.patch("builtins.print") as said:
+            discord_setup.build("tok", None, "", api=api, pause=0, pinned=discord_setup.guide({"Skor": {"Lanvin": True}}, 51))
+        self.assertIn("guide, regler", str(said.call_args_list))
+        self.assertFalse([c for c in calls if c[0] == "POST" and c[1] in ("/channels/58/messages", "/channels/59/messages")])
+        self.assertIn("Just nu 23 VIP-medlemmar", old[0]["embeds"][0]["description"])   # siffran är kvar
+        self.assertIn("Lanvin ⚡", vb.discord_text(old[1]))
+        self.assertIn(vb.GATE_MARK, vb.discord_text(old[3]))                             # samma inlägg, så ✅ fungerar vidare
+        self.assertEqual((rules["content"], rules["flags"]), ("", 0))
+        self.assertEqual(theirs["content"], "ägarens eget")
+
+    def test_tapping_the_emoji_opens_a_purchase_or_ticket_once(self):
+        store, listener, inbox, calls = self.discord_listener([{"id": "61", "type": 0, "name": "köp-vip"},
+                                                               {"id": "62", "type": 0, "name": "support"}])
+        base, taps, started = listener.api, {"💳": [{"id": "7", "username": "Kim"}, {"id": "99", "bot": True}], "🎫": []}, []
+
+        def api(token, method, path, payload=None, timeout=20):
+            if path in ("/channels/61/pins", "/channels/62/pins"):
+                emoji = vb.BUY_EMOJI if "61" in path else vb.TICKET_EMOJI
+                return [{"id": "501", "author": {"bot": True}, "embeds": [{"description": f"Tryck på {emoji}"}]}]
+            if "/reactions/" in path:
+                emoji, _, user = vb.urllib.parse.unquote(path.split("/reactions/")[1].split("?")[0]).partition("/")
+                if method == "GET":
+                    return list(taps[emoji])
+                started.append(("borttagen", user))
+                taps[emoji] = [u for u in taps[emoji] if u["id"] != user]
+                return None
+            return base(token, method, path, payload, timeout)
+        listener.api = api
+        listener.buy_vip = lambda message, channel, store: started.append(("köp", message["author"]["id"], channel))
+        listener.open_ticket = lambda message, channel, store: started.append(("ticket", message["author"]["id"], channel))
+        self.assertEqual(listener.check_presses(store), 1)
+        self.assertEqual(started, [("borttagen", "7"), ("köp", "7", "61")])             # trycket tas bort först
+        self.assertEqual(listener.check_presses(store), 0)
+        taps["🎫"] = [{"id": "8"}]
+        listener.check_presses(store)
+        self.assertEqual(started[-1], ("ticket", "8", "62"))
 
     def test_vip_brand_channels_are_created_and_old_ones_removed(self):
         import discord_setup
@@ -4122,7 +4343,7 @@ class DiscordSetupTests(unittest.TestCase):
         guide = next(c for c in api("tok", "GET", "/guilds/9/channels") if c["name"] == "guide")
         self.assertIn({"id": "9", "type": 0, "allow": str(discord_setup.VIEW | discord_setup.HISTORY),
                        "deny": str(discord_setup.READ_ONLY)}, guide["permission_overwrites"])  # … utom #guide
-        texts = [p["content"] for m, path, p in calls if m == "POST" and path == f"/channels/{guide['id']}/messages"]
+        texts = [vb.discord_text(p) for m, path, p in calls if m == "POST" and path == f"/channels/{guide['id']}/messages"]
         self.assertEqual(len(texts), 4)
         self.assertIn("150 kr", texts[2])
         self.assertIn(vb.GATE_MARK, texts[3])
@@ -4579,7 +4800,7 @@ class DiscordSetupTests(unittest.TestCase):
             return {"ok": True, "result": True}
         with mock.patch.object(vb, "http_post_json", side_effect=tg_post):
             owner = vb.LegitListener(TOKEN, Path(store.db.execute("PRAGMA database_list").fetchone()[2]), make_cfg(),
-                                     [], LEGIT_TIPS, fixed_chat="-1001", api=LegitTelegram(), client=FakeListingClient())
+                                     [], LEGIT_TIPS, fixed_chat="-1001", api=LegitTelegram(), client=FakeListingClient(listing_page(42424242)))
             store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
             owner.discord_pay_decision({"id": "q", "from": {"id": 2}, "message": {}}, "dpay:ok:7", store)
             self.assertEqual(json.loads(store.get_setting("dpay:user:7"))["status"], "väntar")   # bara ägaren
@@ -4638,7 +4859,7 @@ class DiscordSetupTests(unittest.TestCase):
         cfg["revoke_invites"] = ["molscho"]
         with mock.patch.object(vb, "http_post_json", side_effect=tg_post):
             owner = vb.LegitListener(TOKEN, Path(store.db.execute("PRAGMA database_list").fetchone()[2]), cfg,
-                                     [], LEGIT_TIPS, fixed_chat="-1001", api=LegitTelegram(), client=FakeListingClient())
+                                     [], LEGIT_TIPS, fixed_chat="-1001", api=LegitTelegram(), client=FakeListingClient(listing_page(42424242)))
             store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
             owner.revoke_from_config(store)
             owner.revoke_from_config(store)                                   # bara en gång
@@ -4669,7 +4890,7 @@ class DiscordSetupTests(unittest.TestCase):
         cfg["resend_invites"] = ["molscho"]
         with mock.patch.object(vb, "http_post_json", side_effect=tg_post):
             owner = vb.LegitListener(TOKEN, Path(store.db.execute("PRAGMA database_list").fetchone()[2]), cfg,
-                                     [], LEGIT_TIPS, fixed_chat="-1001", api=LegitTelegram(), client=FakeListingClient())
+                                     [], LEGIT_TIPS, fixed_chat="-1001", api=LegitTelegram(), client=FakeListingClient(listing_page(42424242)))
             store.set_setting(vb.telegram_chat_key(TOKEN) + ":owner", "1")
             owner.resend_from_config(store)
             owner.resend_from_config(store)                                   # bara en gång
