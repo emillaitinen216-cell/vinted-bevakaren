@@ -26,6 +26,25 @@ def summarize(rows: list[tuple]) -> dict:
     }
 
 
+def traffic(db: sqlite3.Connection, now: int, days: int = 7) -> dict:
+    """Per sökning, senaste veckan: nya annonser, deras priser och hur många som blev fynd – visar om ett märke
+    får få fynd för att det läggs upp lite eller för att priserna sällan är låga nog."""
+    since = now - days * DAY
+    prices: dict[str, list[float]] = {}
+    for search, price in db.execute("SELECT b.search, b.price FROM seen_by b JOIN seen s ON s.item_id = b.item_id "
+                                    "WHERE s.first_seen >= ?", (since,)):
+        prices.setdefault(search, []).append(price or 0)
+    deals = dict(db.execute("SELECT search, COUNT(DISTINCT item_id) FROM deals WHERE ts >= ? GROUP BY search", (since,)))
+    started = dict(db.execute("SELECT name, initialized FROM searches"))
+    out = {}
+    for name in sorted(started):
+        ps = sorted(prices.get(name, []))
+        q = statistics.quantiles(ps, n=20) if len(ps) > 1 else []
+        out[name] = {"annonser": len(ps), "fynd": deals.get(name, 0), "startad": started[name],
+                     "pris_5_25_50": [round(q[0]), round(q[4]), round(q[9])] if q else None}
+    return out
+
+
 def main(path: str) -> dict:
     db = sqlite3.connect(path)
     now = int(time.time())
@@ -99,6 +118,10 @@ def main(path: str) -> dict:
         "märken": {k: summarize(v) for k, v in sorted(by_brand.items()) if len(v) >= 2},
         "rapporterade_försäljningar": [{"märke": b, "antal": n, "snittvinst": p} for b, n, p in sales],
         "självjustering": tune,
+        "trafik_7_dagar": traffic(db, now),
+        "marknad": dict(rows("SELECT key, value FROM settings WHERE key LIKE 'market:%'")),
+        "märken_7_dagar": dict(rows("SELECT brand, COUNT(DISTINCT item_id) FROM deals WHERE ts >= ? GROUP BY brand",
+                                    (now - 7 * DAY,))),
     }
 
 
