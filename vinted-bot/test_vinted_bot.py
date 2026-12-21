@@ -2418,6 +2418,32 @@ class MembersTelegram(LegitTelegram):
         return super().__call__(token, method, params, timeout)
 
 
+class TopicIconTests(unittest.TestCase):
+    def test_one_bad_topic_and_rate_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = vb.Store(Path(tmp) / "bot.db")
+            tg = vb.TelegramNotifier(TOKEN, "-1001", store=store)
+            tg._forum = True
+            for i, name in enumerate("abcd"):
+                store.set_setting(f"topic:-1001:{name}", str(i + 1))
+            status, tried = {"2": 400, "3": 429}, []
+
+            def post(url, payload, timeout=20):
+                if url.endswith("Stickers"):
+                    return {"ok": True, "result": [{"emoji": "🔥", "custom_emoji_id": "x"}]}
+                thread = str(payload["message_thread_id"])
+                tried.append(thread)
+                if thread in status:
+                    raise vb.NotifyError(status[thread], json.dumps({"description": "Bad Request: TOPIC_NOT_MODIFIED"}))
+                return {"ok": True, "result": True}
+            with mock.patch.object(vb, "http_post_json", side_effect=post):
+                self.assertEqual(tg.set_icons(dict.fromkeys("abcd", "🔥")), 1)  # b hoppas över, vid c vill Telegram ha paus
+                status.clear()
+                self.assertEqual(tg.set_icons(dict.fromkeys("abcd", "🔥")), 2)  # resten i nästa körning
+            store.db.close()
+        self.assertEqual(tried, ["1", "2", "3", "3", "4"])
+
+
 class PanelExportTests(unittest.TestCase):
     """Underlaget till ägarens kontrollpanel."""
 

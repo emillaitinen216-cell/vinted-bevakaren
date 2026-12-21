@@ -1262,10 +1262,17 @@ class TelegramNotifier:
                 return 0
             for topic, icon, thread in todo:
                 if emoji_id := next((ids[i] for i in icon.replace("\ufe0f", "").split() if ids.get(i)), None):
-                    http_post_json(f"{self.api}/editForumTopic", {
-                        "chat_id": chat, "message_thread_id": int(thread), "icon_custom_emoji_id": emoji_id,
-                        "name": re.sub(r"^\W+\s", "", topic)[:128]})
-                    done += 1
+                    try:
+                        http_post_json(f"{self.api}/editForumTopic", {
+                            "chat_id": chat, "message_thread_id": int(thread), "icon_custom_emoji_id": emoji_id,
+                            "name": re.sub(r"^\W+\s", "", topic)[:128]})
+                        done += 1
+                    except NotifyError as e:
+                        if e.status == 429:
+                            break  # Telegram vill ha en paus – resten tas i nästa körning
+                        if e.status != 400 or "rights" in e.description:
+                            raise
+                        # fliken har redan ikonen eller är borttagen: hoppa över den, resten ska få sina
                 self.store.set_setting(f"topicicon:{chat}:{topic}", f"{thread}:{icon}")
         except (NotifyError, OSError, ValueError, http.client.HTTPException) as e:
             log.warning("Telegram: kunde inte sätta ikoner på flikarna (%s)",
