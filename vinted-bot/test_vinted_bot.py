@@ -3189,6 +3189,24 @@ class WatchEverythingTests(unittest.TestCase):
         self.assertEqual(self.look(self.nudie(3, 180), self.nudie(4, 190), *old), [("7", "Nudie 4")])   # sänkt till under 200
         self.assertIn("📉 Prissänkt från 201 kr", self.sent[0].get("caption") or self.sent[0].get("text"))
 
+    def test_bargains_also_reach_watches_with_a_max_price(self):
+        """Ett plagg i 🛍️ Eget bruk ska också komma i bevakningen (Superdry kom i fliken men inte till den som bevakade)."""
+        self.store.add_watch(7, "Nudie", [], 200)                             # inget val gjort: 🎯 bara bra fynd
+        self.store.add_watch(8, "Nudie", [])                                  # utan maxpris: bara gruppens fynd
+        self.search.min_profit = 5000                                          # ingen vinst räcker – bara Eget bruk
+        self.bot.cfg["bargain_topic"] = "🛍️ Eget bruk"
+        cheap = [self.nudie(i, p) for i, p in ((1, 100), (2, 201), (3, 90))]
+        self.bot.maybe_bargain(cheap[0], self.search)
+        private = lambda: [(p["chat_id"], (p.get("caption") or p.get("text")).split("\n")[2]) for p in self.sent  # noqa: E731
+                           if not str(p["chat_id"]).startswith("-")]
+        self.assertEqual(private(), [("7", "Nudie 1")])
+        self.bot.maybe_bargain(cheap[0], self.search)                          # samma annons i en sökning till
+        self.assertEqual(len(private()), 1)
+        self.bot._bargains_sent = 99                                           # fliken är full det här varvet
+        self.bot.maybe_bargain(cheap[1], self.search)                          # för dyr för bevakningen
+        self.bot.maybe_bargain(cheap[2], self.search)
+        self.assertEqual(private(), [("7", "Nudie 1"), ("7", "Nudie 3")])
+
     def test_burst_is_capped_with_a_link_to_the_rest(self):
         self.store.add_watch(7, "Nudie", [], 200, "allt")
         self.look(self.nudie(1, 150))

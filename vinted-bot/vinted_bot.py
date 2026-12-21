@@ -4580,6 +4580,9 @@ class LegitListener:
                     buttons.append(watch_mode_buttons(i, n))
                 lines.append(line)
             lines = lines or ["Du har inga bevakningar än."]
+            if any(not maxes.get(i) for i, *_ in mine):
+                lines += ["", "Vill du ha ALLA nya annonser i ett märke? Skriv bevakningen igen med maxpris, t.ex. "
+                              f"/bevaka {next(q for i, _, q, _ in mine if not maxes.get(i))} allt max 200"]
             if store.watches_paused(user_id):
                 lines.append("⏸ Pausade – skriv till mig privat för att få fynden igen.")
             self.reply(chat, reply_to, Message("🔔 Dina bevakningar", lines + ["", "Ta bort: /sluta 2 eller /sluta alla"],
@@ -5743,8 +5746,9 @@ class Bot:
                 except Exception as e:  # kopian får aldrig stoppa något annat
                     log.warning("Telegram: kunde inte lägga fyndet i märkesfliken (%s)", type(e).__name__)
 
-    def notify_watchers(self, deal: Deal, msg: Message) -> int:
-        """Skickar fyndet privat till dem som bevakar märket/storleken (/bevaka)."""
+    def notify_watchers(self, deal: Deal, msg: Message, bargain: bool = False) -> int:
+        """Skickar fyndet privat till dem som bevakar märket/storleken (/bevaka). bargain: ett plagg till 🛍️ Eget bruk –
+        bara till bevakningar med maxpris (de är många, och den som inte satt något pris väntar sig fynd med vinst)."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
         if not tg or not self.store:
             return 0
@@ -5753,7 +5757,7 @@ class Bot:
         for watch_id, user_id, query, sizes in self.store.watches():
             max_price = maxes.get(watch_id)
             if not watch_matches(query, sizes, deal.item) or str(user_id) == str(tg.chat_id) \
-                    or (max_price and deal.item.price > max_price):
+                    or (max_price and deal.item.price > max_price) or (bargain and not max_price):
                 continue  # fel plagg, för dyrt, eller ägaren som får det redan
             if watch_wants_all(modes.get(watch_id), max_price, covered_by_group(query, self.searches)):
                 name = f"privat:{' '.join(words(query))}"  # får allt genom den privata sökningen – inte samma två gånger
@@ -6108,8 +6112,7 @@ class Bot:
     def maybe_bargain(self, item: Item, search: Search) -> bool:
         """Plagg klart under vanligt pris som inte räcker för att sälja vidare: till fliken 🛍️ Eget bruk (utan ljud)."""
         topic = self.cfg.get("bargain_topic")
-        if not topic or self.dry_run or not self.store \
-                or getattr(self, "_bargains_sent", 0) >= int(self.cfg.get("bargain_per_run") or 8):
+        if not topic or self.dry_run or not self.store:
             return False
         relaxed = replace(search, min_profit=-1e9, min_roi_percent=-1e9)
         deal, _ = evaluate(item, relaxed, self.cfg)  # samma märke, storlek, ord och skick som vanligt – utan vinstkravet
@@ -6117,9 +6120,16 @@ class Bot:
             return False
         if self.store.db.execute("SELECT 1 FROM bargains WHERE item_id = ?", (item.id,)).fetchone():
             return False
+        full = getattr(self, "_bargains_sent", 0) >= int(self.cfg.get("bargain_per_run") or 8)
+        msg = bargain_message(deal, str(topic))
+        # Den som bevakar märket med ett maxpris får det också privat – även när fliken redan fått så många som den ska det här varvet.
+        told = self.notify_watchers(deal, msg, bargain=True)
+        if full and not told:
+            return False
         self.store.db.execute("INSERT OR IGNORE INTO bargains VALUES (?, ?)", (item.id, int(time.time())))
         self.store.db.commit()
-        msg = bargain_message(deal, str(topic))
+        if full:
+            return False
         sent = False
         for notifier in self.notifiers:
             if isinstance(notifier, TelegramNotifier):
