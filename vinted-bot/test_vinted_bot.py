@@ -2418,6 +2418,31 @@ class MembersTelegram(LegitTelegram):
         return super().__call__(token, method, params, timeout)
 
 
+class PanelExportTests(unittest.TestCase):
+    """Underlaget till ägarens kontrollpanel."""
+
+    def test_panel(self):
+        import export_stats
+        with tempfile.TemporaryDirectory() as tmp:
+            store, now = vb.Store(Path(tmp) / "bot.db"), int(time.time())
+            for i, (ago, status) in enumerate([(100, None), (4000, "SÅLD"), (2 * 86400, "SÅLD"), (3 * 86400, None)]):
+                store.db.execute("INSERT INTO deals VALUES (?, ?, 'Nudie Jeans', 'Nudie', 'Jeans', 100, 120, 400, 250, 'u')", (i, now - ago))
+                store.db.execute("INSERT INTO sent (chat_id, message_id, item_id, ts, status, sold_after) VALUES ('-1', ?, ?, ?, ?, 60)",
+                                 (i, i, now, status))
+            store.db.execute("INSERT INTO join_requests VALUES (7, '-1', 'Kim', ?, 'väntar')", (now,))
+            for key, value in {"discord:vipcount:name": "💎 VIP-medlemmar: 21", "health:job:Discord": "2", "health:job:annat": "0",
+                               "dpay:user:9": json.dumps({"status": "väntar", "name": "Robin"})}.items():
+                store.set_setting(key, value)
+            store.db.commit()
+            data = export_stats.panel(store.db, now)
+            store.db.close()
+        self.assertEqual((sum(data["timmar_48"]), data["timmar_48"][47], data["timmar_48"][46]), (2, 1, 1))
+        self.assertEqual((data["vecka"]["fynd"], data["vecka"]["sålda_andel"]), (2, 0.5))
+        self.assertEqual((data["vip"], data["ansökningar_väntar"], data["köp_väntar"], data["jobbfel"]), (21, 1, 1, {"Discord": 2}))
+        self.assertNotIn("Kim", str(data))      # inga namn på medlemmar i underlaget
+        self.assertNotIn("Robin", str(data))
+
+
 class ButtonMenuTests(unittest.TestCase):
     """Knapparna i den privata chatten: allt ska gå utan att skriva kommandon."""
     GROUP = "-1001"

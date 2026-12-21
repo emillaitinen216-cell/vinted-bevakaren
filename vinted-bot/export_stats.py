@@ -5,12 +5,16 @@
 Används av workflowet Exportera statistik, som krypterar resultatet innan det skrivs i den publika loggen.
 """
 import json
+import re
 import sqlite3
 import statistics
 import sys
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 DAY = 86400
+STOCKHOLM = ZoneInfo("Europe/Stockholm")
 
 
 def summarize(rows: list[tuple]) -> dict:
@@ -43,6 +47,64 @@ def traffic(db: sqlite3.Connection, now: int, days: int = 7) -> dict:
         out[name] = {"annonser": len(ps), "fynd": deals.get(name, 0), "startad": started[name],
                      "pris_5_25_50": [round(q[0]), round(q[4]), round(q[9])] if q else None}
     return out
+
+
+def panel(db: sqlite3.Connection, now: int) -> dict:
+    """Läget just nu till ägarens kontrollpanel: fynd per timme och dag, senaste fynden, vad som väntar på svar
+    och botens egna felräknare. Inga namn, chatt-id:n eller länkar till medlemmar."""
+    def rows(sql, args=()):
+        try:
+            return db.execute(sql, args).fetchall()
+        except sqlite3.OperationalError:
+            return []
+    def one(sql, args=()):
+        return (rows(sql, args) or [(None,)])[0][0]
+    setting = lambda key: one("SELECT value FROM settings WHERE key = ?", (key,))  # noqa: E731
+    deals = rows(
+        "SELECT d.item_id, MIN(d.ts), MAX(d.search), MAX(d.brand), MAX(d.title), MAX(d.price), MAX(d.profit), MAX(d.url), "
+        "(SELECT s.status FROM sent s WHERE s.item_id = d.item_id AND s.status IN ('SÅLD', 'BORTTAGEN') "
+        " ORDER BY s.status = 'SÅLD' DESC LIMIT 1), "
+        "(SELECT MIN(s.sold_after) FROM sent s WHERE s.item_id = d.item_id AND s.status = 'SÅLD') "
+        "FROM deals d WHERE d.ts >= ? AND EXISTS (SELECT 1 FROM sent s WHERE s.item_id = d.item_id) "
+        "GROUP BY d.item_id ORDER BY MIN(d.ts) DESC", (now - 15 * DAY,))
+    hours = [0] * 48  # sista = den senaste timmen
+    days: dict[str, dict] = {}
+    for _, ts, _, _, _, _, _, _, status, _ in deals:
+        back = (now - ts) // 3600
+        if 0 <= back < 48:
+            hours[47 - back] += 1
+        day = days.setdefault(datetime.fromtimestamp(ts, STOCKHOLM).strftime("%Y-%m-%d"), {"fynd": 0, "sålda": 0})
+        day["fynd"] += 1
+        day["sålda"] += status == "SÅLD"
+    week = [d for d in deals if DAY + 3600 <= now - d[1] < 8 * DAY]
+    states = [json.loads(v or "{}") for (v,) in rows("SELECT value FROM settings WHERE key LIKE 'dpay:user:%'")]
+    vip = re.search(r"(\d+)\s*$", setting("discord:vipcount:name") or "")
+    return {
+        "tid": now,
+        "timmar_48": hours,
+        "dagar": days,
+        "vecka": summarize([(d[6], d[8], d[9]) for d in week]),
+        "senaste": [{"tid": ts, "sökning": search, "märke": brand, "titel": title, "pris": price, "vinst": profit,
+                     "url": url, "status": status, "såld_efter": after}
+                    for _, ts, search, brand, title, price, profit, url, status, after in deals[:12]],
+        "vip": int(vip[1]) if vip else None,
+        "ansökningar_väntar": one("SELECT COUNT(*) FROM join_requests WHERE status = 'väntar'"),
+        "ansökningar_nya_7_dagar": one("SELECT COUNT(*) FROM join_requests WHERE status = 'väntar' AND ts >= ?", (now - 7 * DAY,)),
+        "köp_väntar": sum(s.get("status") == "väntar" for s in states),
+        "köp_betalar": sum(s.get("status") == "betalar" for s in states),
+        "tickets_totalt": int(setting("ticket:count") or 0),
+        "tickets_senaste_7_dagar": sum((json.loads(v or "{}").get("since") or 0) >= now - 7 * DAY for (v,) in
+                                       rows("SELECT value FROM settings WHERE key LIKE 'ticket:user:%'")),
+        "bevakningar": one("SELECT COUNT(*) FROM watches WHERE active = 1"),
+        "bevakar_personer": one("SELECT COUNT(DISTINCT user_id) FROM watches WHERE active = 1"),
+        "går_ut_7_dagar": one("SELECT COUNT(*) FROM memberships WHERE expires BETWEEN ? AND ?", (now, now + 7 * DAY)),
+        "kö": one("SELECT COUNT(*) FROM pending"),
+        "senaste_varv": int(float(setting("health:last_run") or 0)),
+        "spärrad_varv": int(setting("health:blocked") or 0),
+        "jobbfel": {key[11:]: int(value) for key, value in
+                    rows("SELECT key, value FROM settings WHERE key LIKE 'health:job:%'") if str(value).isdigit() and int(value)},
+        "kort_kollat": int(float(setting("stripe:checked") or 0)),
+    }
 
 
 def main(path: str) -> dict:
@@ -110,6 +172,7 @@ def main(path: str) -> dict:
             "SELECT used_at FROM giveaway_codes WHERE used_by IS NOT NULL ORDER BY used_at DESC")],
     }
     return {
+        "panel": panel(db, now),
         "ansökningar": applications,
         "betalningar": payments,
         "dagar_med_data": round((now - oldest) / DAY, 1),
