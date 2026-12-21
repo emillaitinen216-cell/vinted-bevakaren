@@ -938,21 +938,26 @@ class Stripe:
         return str(session["url"])
 
     def paid_sessions(self, store: "Store") -> list[tuple[str, dict]]:
-        """Betalningar som gått igenom sedan förra kollen: [(who, session)]. Gamla länkar glöms."""
+        """Betalningar som gått igenom och inte är hanterade än: [(who, session)]. Anropa handled() när köparen
+        fått det hen betalat för – tills dess kommer betalningen tillbaka. Gamla obetalda länkar glöms."""
         done = []
         for key, raw in store.settings_starting_with("stripe:pending:"):
-            if not raw:
-                continue
             info = json.loads(raw)
             session_id = key.split(":", 2)[2]
-            session = self.api(self.key, "GET", f"/v1/checkout/sessions/{session_id}") or {}
+            try:
+                session = self.api(self.key, "GET", f"/v1/checkout/sessions/{session_id}") or {}
+            except (NotifyError, OSError) as e:  # en betalning som krånglar får inte stoppa de andra
+                log.warning("Stripe: kunde inte kolla en betalning (%s)", getattr(e, "status", type(e).__name__))
+                continue
             if session.get("status") == "complete" and session.get("payment_status") in ("paid", "no_payment_required"):
-                done.append((info["who"], session))
-                store.set_setting(key, "")
-                store.set_setting(f"stripe:open:{info['who']}", "")
+                done.append((info["who"], {**session, "id": session_id}))
             elif session.get("status") == "expired" or time.time() - info.get("ts", 0) > 26 * 3600:
                 store.set_setting(key, "")
         return done
+
+    def handled(self, store: "Store", who: str, session_id: str) -> None:
+        store.set_setting(f"stripe:pending:{session_id}", "")
+        store.set_setting(f"stripe:open:{who}", "")
 
     def portal_link(self, customer: str) -> str | None:
         session = self.api(self.key, "POST", "/v1/billing_portal/sessions", {
@@ -2000,6 +2005,13 @@ class Store:
         self.db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
         self.db.commit()
 
+    def update_json(self, key: str, **changes) -> dict:
+        """Ändrar några fält i en sparad JSON-inställning. Läser om den precis innan, så att det en annan tråd
+        nyss sparade i den inte skrivs över."""
+        state = {**json.loads(self.get_setting(key) or "{}"), **changes}
+        self.set_setting(key, json.dumps(state, ensure_ascii=False))
+        return state
+
     def settings_starting_with(self, prefix: str) -> list[tuple[str, str]]:
         return self.db.execute("SELECT key, value FROM settings WHERE substr(key, 1, ?) = ? AND value != ''",
                                (len(prefix), prefix)).fetchall()
@@ -2053,7 +2065,8 @@ class Store:
         now = int(time.time())
         rows = self.db.execute(
             "SELECT chat_id, message_id, item_id, kind, html, url, ts, checks FROM sent "
-            "WHERE status IS NULL AND checks < ? ORDER BY ts DESC", (len(self.SOLD_CHECKS),)).fetchall()
+            "WHERE status IS NULL AND checks < ? AND ts >= ? ORDER BY ts DESC",
+            (len(self.SOLD_CHECKS), now - 14 * 86400)).fetchall()
         due = [r for r in rows if now - r[6] >= self.SOLD_CHECKS[r[7]]]
         items = list(dict.fromkeys(r[2] for r in due))[:limit]
         return [r[:7] for r in rows if r[2] in items]
@@ -2305,18 +2318,22 @@ class Store:
         self.db.commit()
 
     def deal_outcomes(self, since: int) -> list[tuple]:
-        """(sökning, märke, vinst, status, sekunder till såld) per fynd sedan since."""
+        """(sökning, märke, vinst, status, sekunder till såld) per fynd sedan since. Bara fynd vars inlägg finns
+        kvar i sent – för de andra går det inte att veta om de såldes."""
         return self.db.execute(
             "SELECT d.search, d.brand, MAX(d.profit), "
-            "(SELECT s.status FROM sent s WHERE s.item_id = d.item_id AND s.status IS NOT NULL LIMIT 1), "
-            "(SELECT MIN(s.sold_after) FROM sent s WHERE s.item_id = d.item_id AND s.status = 'SÅLD') "
-            "FROM deals d WHERE d.ts >= ? GROUP BY d.item_id", (since,)).fetchall()
+            "(SELECT s.status FROM sent s WHERE s.item_id = d.item_id AND s.status IS NOT NULL "
+            "ORDER BY s.status = 'SÅLD' DESC LIMIT 1), (SELECT MIN(s.sold_after) FROM sent s WHERE s.item_id = d.item_id AND s.status = 'SÅLD') "
+            "FROM deals d WHERE d.ts >= ? AND EXISTS (SELECT 1 FROM sent s WHERE s.item_id = d.item_id) "
+            "GROUP BY d.item_id", (since,)).fetchall()
 
     def search_outcomes(self, search: str, since: int, until: int) -> tuple[int, int, float | None]:
         """Sökningens fynd mellan since och until: (antal, sålda inom ett dygn, median till såld i sekunder).
-        Annonser som säljaren tagit bort räknas inte – det går inte att veta om de såldes."""
+        Annonser som säljaren tagit bort, och fynd vars inlägg inte finns kvar i sent, räknas inte – det går inte
+        att veta om de såldes."""
         items = [r[0] for r in self.db.execute(
-            "SELECT DISTINCT item_id FROM deals d WHERE search = ? AND ts >= ? AND ts < ? AND NOT EXISTS "
+            "SELECT DISTINCT item_id FROM deals d WHERE search = ? AND ts >= ? AND ts < ? "
+            "AND EXISTS (SELECT 1 FROM sent s WHERE s.item_id = d.item_id) AND NOT EXISTS "
             "(SELECT 1 FROM sent s WHERE s.item_id = d.item_id AND s.status = 'BORTTAGEN')", (search, since, until))]
         sold = sorted(r[0] for r in self.db.execute(
             f"SELECT MIN(sold_after) FROM sent WHERE status = 'SÅLD' AND sold_after IS NOT NULL AND sold_after <= 86400 "
@@ -2438,11 +2455,14 @@ class Store:
         self.db.execute("INSERT OR IGNORE INTO searches VALUES (?, ?)", (name, int(time.time())))
         self.db.commit()
 
+    SENT_DAYS = 45
+
     def prune(self, days: int = 90) -> None:
         cutoff = int(time.time()) - days * 86400
         self.db.execute("DELETE FROM seen WHERE last_seen < ?", (cutoff,))
         self.db.execute("DELETE FROM seen_by WHERE last_seen < ?", (cutoff,))
-        self.db.execute("DELETE FROM sent WHERE ts < ?", (int(time.time()) - 14 * 86400,))
+        # Statistiken räknar 30 dagar bakåt (plus ett dygn) – sålda fynd måste finnas kvar minst så länge.
+        self.db.execute("DELETE FROM sent WHERE ts < ?", (int(time.time()) - self.SENT_DAYS * 86400,))
         self.db.execute("DELETE FROM bargains WHERE ts < ?", (cutoff,))
         # "🙋 Jag tar den" på fynd som inte längre finns kvar i sent.
         self.db.execute("DELETE FROM settings WHERE key LIKE 'claim:%' AND key NOT IN ("
@@ -3262,17 +3282,23 @@ class LegitListener:
         stripe = self.stripe()
         if not stripe:
             return 0
-        try:
-            paid = stripe.paid_sessions(store)
-        except (NotifyError, OSError) as e:
-            log.warning("Stripe: kunde inte kolla betalningarna (%s)", getattr(e, "status", type(e).__name__))
-            return 0
-        for who, session in paid:
+        handled = 0
+        for who, session in stripe.paid_sessions(store):
             try:
                 self.stripe_paid(who, session, store)
-            except Exception:
-                log.exception("Stripe: kunde inte hantera en betalning")
-        return len(paid)
+            except Exception as e:  # glöm den inte – försök igen nästa gång, och säg till ägaren en gång
+                log.warning("Stripe: kunde inte hantera en betalning (%s)", getattr(e, "status", type(e).__name__))
+                fails = store.update_json(f"stripe:pending:{session['id']}", fails=1 + int(json.loads(
+                    store.get_setting(f"stripe:pending:{session['id']}") or "{}").get("fails") or 0))["fails"]
+                if fails == 3:
+                    self.to_applications(store, "sendMessage", {"parse_mode": "HTML", "text":
+                        "<b>⚠️ En kortbetalning har gått igenom, men jag kan inte släppa in köparen</b>\n"
+                        "Kolla att boten är admin i gruppen med rätten <b>Bjuda in användare via länk</b>. "
+                        "Jag försöker igen tills det går."})
+                continue
+            stripe.handled(store, who, session["id"])
+            handled += 1
+        return handled
 
     def stripe_member(self, user_id: int, group: str, sub: dict, store: "Store", name: str = "") -> None:
         store.set_membership(user_id, group, "stripe")
@@ -3300,6 +3326,8 @@ class LegitListener:
                     # ingen väntande ansökan: en inbjudan som bara den här personen kan använda
                     link = (self.tg("createChatInviteLink", {"chat_id": group, "name": f"stripe:{user_id}",
                                                              "creates_join_request": True}) or {}).get("invite_link")
+                    if not link:
+                        raise ValueError("ingen inbjudan")
                     store.set_setting(f"stripe:link:stripe:{user_id}", json.dumps({**sub, "telegram": user_id}))
                     self.send_html(user_id, f"<b>✅ Betalningen gick igenom!</b>\nGå med här: {escape(str(link))}")
                     return
@@ -3309,11 +3337,11 @@ class LegitListener:
             name = f"stripe:{str(session.get('id', ''))[-12:]}"
             link = (self.tg("createChatInviteLink", {"chat_id": group, "name": name,
                                                      "creates_join_request": True}) or {}).get("invite_link")
+            if not link:
+                raise ValueError("ingen inbjudan")
             store.set_setting(f"stripe:link:{name}", json.dumps({**sub, "discord": ident}))
             key = f"dpay:user:{ident}"
-            state = json.loads(store.get_setting(key) or "{}")
-            state.update(status="godkänd", link=link, notify=True)
-            store.set_setting(key, json.dumps(state, ensure_ascii=False))
+            state = store.update_json(key, status="godkänd", link=link, notify=True)
             self.to_applications(store, "sendMessage", {"parse_mode": "HTML", "text":
                 f"<b>💳 Ny prenumeration från Discord</b>\n{escape(str(state.get('name') or 'Någon'), quote=False)} "
                 "betalade med kort och får en inbjudan till gruppen automatiskt."})
@@ -3701,7 +3729,7 @@ class LegitListener:
             return [[{"text": "✅ Släpp in", "callback_data": f"join:ok:{user_id}"},
                      {"text": "❌ Neka", "callback_data": f"join:no:{user_id}"}]]
         return [[{"text": "✅ Medlemskap", "callback_data": f"join:ok:{user_id}"},
-                 {"text": f"🧪 Provvecka", "callback_data": f"join:trial:{user_id}"}],
+                 {"text": "🧪 Provvecka", "callback_data": f"join:trial:{user_id}"}],
                 [{"text": "❌ Neka", "callback_data": f"join:no:{user_id}"}]]
 
     @staticmethod
@@ -3824,7 +3852,7 @@ class LegitListener:
             + self.card_line(store, user_id)))
         log.info("Ny ansökan till gruppen%s", "" if reached else " (kunde inte skriva till personen)")
         if self.owner(store):
-            lines = [f"<b>🆕 Ny ansökan</b>", self.mention(user_id, name, str(user.get("username") or ""))]
+            lines = ["<b>🆕 Ny ansökan</b>", self.mention(user_id, name, str(user.get("username") or ""))]
             lines.append("Jag har bett hen skicka en skärmdump på betalningen – den kommer hit." if reached else
                          "⚠️ Jag kunde inte skriva till hen – skriv själv och be om betalning.")
             if store.had_trial(user_id):
@@ -3884,7 +3912,7 @@ class LegitListener:
         wants_trial = bool(re.search(r"prov", said, re.I))
         caption = "\n".join([f"<b>💸 Betalning från</b> {self.mention(user_id, name, str(user.get('username') or ''))}"]
                             + expected_payment(self.cfg, discount, tried)
-                            + ([f"🧪 Vill ha <b>provvecka</b>"] if wants_trial else [])
+                            + (["🧪 Vill ha <b>provvecka</b>"] if wants_trial else [])
                             + (["⚠️ Har haft provvecka förut"] if store.had_trial(user_id) else [])
                             + ([f"💬 {escape(said[:200], quote=False)}"] if said and not wants_trial else [])
                             + ["Släpp in?"])
@@ -4061,9 +4089,9 @@ class LegitListener:
                     revoked = True
                 except (NotifyError, OSError) as e:
                     log.warning("Kunde inte återkalla inbjudan (%s)", getattr(e, "status", type(e).__name__))
-            state.update(status="betalar", notify=True, revoked=True, link=None, had_link=bool(link),
-                         last_revoked=int(time.time()))
-            store.set_setting(key, json.dumps(state, ensure_ascii=False))
+            now = int(time.time())  # since: tråden läses igen, även om köpet är äldre än PURCHASE_DAYS
+            store.update_json(key, status="betalar", notify=True, revoked=True, link=None, had_link=bool(link),
+                              last_revoked=now, since=now)
             log.info("Discord-köp: återkallade en inbjudan")
             lines.append(f"🚫 <b>{escape(who, quote=False)}</b>: " + (
                 "inbjudan är återkallad – länken fungerar inte längre." if revoked else
@@ -4103,8 +4131,7 @@ class LegitListener:
                 lines.append(f"⚠️ <b>{escape(who, quote=False)}</b>: kunde <b>inte</b> skapa en ny inbjudan "
                              "(boten behöver rätten Bjuda in användare).")
                 continue
-            state.update(status="godkänd", link=link, notify=True, revoked=False, resent=int(time.time()))
-            store.set_setting(key, json.dumps(state, ensure_ascii=False))
+            store.update_json(key, status="godkänd", link=link, notify=True, revoked=False, resent=int(time.time()))
             log.info("Discord-köp: skickade en ny inbjudan")
             lines.append(f"🔗 <b>{escape(who, quote=False)}</b>: ny inbjudan skapad (fungerar en gång, i 7 dagar) – "
                          "den skickas i köptråden i Discord inom någon minut. Den gamla länken fungerar inte längre.")
@@ -4158,12 +4185,11 @@ class LegitListener:
             if not group or not link:
                 self.answer(query, "Kunde inte skapa en inbjudan – boten behöver rätten 'Bjuda in användare'.")
                 return
-            state.update(status="godkänd", link=link, notify=True)
+            store.update_json(key, status="godkänd", link=link, notify=True)
             label = f"✅ {name} godkänd – inbjudan skickas i Discord"
         else:
-            state.update(status="nekad", notify=True)
+            store.update_json(key, status="nekad", notify=True)
             label = f"❌ {name} nekad"
-        store.set_setting(key, json.dumps(state, ensure_ascii=False))
         log.info("Discord-köp: %s", "godkänt" if m.group(1) == "ok" else "nekat")
         self.answer(query, label)
         msg = query.get("message") or {}
@@ -5011,32 +5037,67 @@ class DiscordListener:
 
     def check_purchases(self, store: "Store") -> None:
         """Läser köptrådarna (skärmdumpar, rabattkoder) och skriver ägarens beslut i dem."""
+        failed = None
         for key, raw in store.settings_starting_with("dpay:user:"):
             try:
-                state = json.loads(raw or "{}")
+                state, before = json.loads(raw or "{}"), json.loads(raw or "{}")
             except ValueError:
                 continue
             user, thread = key.rsplit(":", 1)[1], state.get("thread")
             if not thread:
                 continue
+            old = time.time() - int(state.get("since") or 0) > self.PURCHASE_DAYS * 86400
             try:
                 if state.get("notify"):
                     self.purchase_result(user, state, store)
-                elif state.get("status") in ("betalar", "väntar"):
-                    if time.time() - int(state.get("since") or 0) > self.PURCHASE_DAYS * 86400:
-                        state["status"] = "gammal"
-                    else:
-                        if not state.get("owner_added"):  # äldre trådar: ägaren lades inte till förr
-                            state["owner_added"] = self.add_owner(thread, store)
-                        self.read_purchase_thread(user, state, store)
+                elif old and state.get("status") == "betalar":
+                    state["status"] = "gammal"
+                elif not old and state.get("status") in ("betalar", "väntar"):  # (gamla som väntar: ägaren kan
+                    if not state.get("owner_added"):                             # fortfarande godkänna dem)
+                        state["owner_added"] = self.add_owner(thread, store)  # äldre trådar: lades inte till förr
+                    self.read_purchase_thread(user, state, before, store)
                 else:
                     continue
             except NotifyError as e:
-                if e.status in (403, 404):
-                    state["status"] = "borta"  # tråden är borttagen
+                if e.status in (403, 404):  # tråden är borttagen
+                    if state.get("notify") and state.get("status") == "godkänd":
+                        self.thread_gone(state, store)
+                    state.update(status="borta", notify=False)
                 else:
-                    raise
-            store.set_setting(key, json.dumps(state, ensure_ascii=False))
+                    failed = failed or e  # nytt försök nästa gång – men de andra köparna ska inte behöva vänta
+            except OSError as e:
+                failed = failed or e
+            self.save_purchase(user, state, before, store)
+        if failed:
+            raise failed
+
+    def save_purchase(self, user: str, state: dict, before: dict, store: "Store") -> None:
+        """Sparar det som ändrats i köpet sedan before. Har ägaren under tiden godkänt, nekat eller återkallat i
+        Telegram gäller ägarens beslut – annars skulle det skrivas över och köparen aldrig få svar."""
+        key = f"dpay:user:{user}"
+        fresh = json.loads(store.get_setting(key) or "{}")
+        decision = ("status", "link", "notify", "revoked", "resent", "last_revoked", "had_link")
+        decided = any(fresh.get(k) != before.get(k) for k in decision)
+        for k in set(before) | set(state):
+            if state.get(k) == before.get(k) or (decided and k in decision):
+                continue
+            if k in state:
+                fresh[k] = state[k]
+            else:
+                fresh.pop(k, None)
+        store.set_setting(key, json.dumps(fresh, ensure_ascii=False))
+        for d in (state, before):
+            d.clear()
+            d.update(fresh)
+
+    def thread_gone(self, state: dict, store: "Store") -> None:
+        """Köpet är godkänt men köptråden är borttagen: ge ägaren länken, så att köparen ändå kan få den."""
+        tg = self.telegram_helper()
+        if tg:
+            tg.to_applications(store, "sendMessage", {"parse_mode": "HTML", "link_preview_options": {"is_disabled": True},
+                "text": f"<b>⚠️ Kunde inte skicka inbjudan till {escape(str(state.get('name') or 'köparen'), quote=False)}</b>\n"
+                        "Köptråden i Discord är borttagen. Skicka länken själv (den fungerar en gång):\n"
+                        f"{escape(str(state.get('link')), quote=False)}"})
 
     def purchase_result(self, user: str, state: dict, store: "Store") -> None:
         if state.get("revoked") and state.get("status") == "betalar":
@@ -5060,9 +5121,11 @@ class DiscordListener:
         state["notify"] = False
         log.info("Discord-köp: skrev beslutet i köptråden")
 
-    def read_purchase_thread(self, user: str, state: dict, store: "Store") -> None:
+    def read_purchase_thread(self, user: str, state: dict, before: dict, store: "Store") -> None:
         messages = self.api(self.token, "GET", f"/channels/{state['thread']}/messages?after={state.get('last') or 0}&limit=20") or []
         for message in sorted(messages, key=lambda m: int(m["id"])):
+            if state.get("status") not in ("betalar", "väntar"):
+                return  # ägaren bestämde sig medan tråden lästes
             state["last"] = str(message["id"])
             author = message.get("author") or {}
             if author.get("bot") or str(author.get("id")) != user:
@@ -5098,6 +5161,7 @@ class DiscordListener:
                 continue  # skärmdumpen är redan skickad – vanligt snack
             else:
                 reply = "📸 Skicka en **skärmdump** (bild) på betalningen här i tråden."
+            self.save_purchase(user, state, before, store)  # före svaret – annars läses meddelandet om vid ett fel
             self.api(self.token, "POST", f"/channels/{state['thread']}/messages", {
                 "content": reply, "message_reference": {"message_id": str(message["id"]), "fail_if_not_exists": False},
                 "allowed_mentions": {"parse": []}})
@@ -5130,6 +5194,8 @@ class DiscordListener:
 
     def welcome(self, message: dict, channel: str, store: "Store | None" = None) -> None:
         user = str((message.get("author") or {}).get("id"))
+        if store:
+            self.forget_roles(user, store)
         mentions = {name: self.channels.get(name) for name in ("prischeck", "legit-check")}
         lines = [f"👋 Välkommen <@{user}>!",
                  "Läs reglerna och säg hej i #snack."]
@@ -5144,6 +5210,15 @@ class DiscordListener:
             "content": "\n".join(lines), "allowed_mentions": {"users": [user]},
             "message_reference": {"message_id": str(message["id"]), "fail_if_not_exists": False}})
         log.info("Discord: hälsade en ny medlem välkommen")
+
+    def forget_roles(self, user: str, store: "Store") -> None:
+        """Den som lämnar servern förlorar sina roller. Kommer hen tillbaka ska ✅ Medlem och de valda rollerna delas
+        ut igen – annars tror boten att det redan är gjort, och personen blir utelåst."""
+        for key in ["discord:gate:done"] + [k for k, _ in store.settings_starting_with("discord:react:")]:
+            known = json.loads(store.get_setting(key) or "[]")
+            if user in known:
+                store.set_setting(key, json.dumps([u for u in known if u != user]))
+                self.next_roles = 0.0  # läs alla reaktioner igen, även om antalet är detsamma
 
     def is_vip(self, store: "Store", user: str) -> bool:
         """Har personen rollen 💎 VIP? (kollas högst var 10:e minut per person)"""
@@ -5211,13 +5286,21 @@ class DiscordListener:
             role = role_ids.get(name)
             if not role or not (everything or self.role_counts.get(emoji) != counts.get(emoji, 0)):
                 continue
-            users = self.api(self.token, "GET", f"/channels/{channel}/messages/{message['id']}/reactions/"
-                                                f"{urllib.parse.quote(emoji)}?limit=100") or []
+            path = f"/channels/{channel}/messages/{message['id']}/reactions/{urllib.parse.quote(emoji)}?limit=100"
+            users = page = self.api(self.token, "GET", path) or []
+            while len(page) == 100:  # Discord ger högst 100 åt gången
+                page = self.api(self.token, "GET", f"{path}&after={page[-1]['id']}") or []
+                users = users + page
             now = {str(u["id"]) for u in users if not u.get("bot")}
             key = f"discord:react:{emoji}"
             before = set(json.loads(store.get_setting(key) or "[]"))
             for user in now - before:
-                self.api(self.token, "PUT", f"/guilds/{guild}/members/{user}/roles/{role}")
+                try:
+                    self.api(self.token, "PUT", f"/guilds/{guild}/members/{user}/roles/{role}")
+                except NotifyError as e:
+                    if e.status != 404:
+                        raise
+                    continue  # har lämnat servern men reaktionen finns kvar – de andra ska få sina roller ändå
                 changes += 1
             for user in before - now:
                 try:
@@ -6134,7 +6217,7 @@ class Bot:
                 http_post_json(f"{tg.api}/unbanChatMember", {"chat_id": chat, "user_id": user_id, "only_if_banned": True})
             except NotifyError as e:
                 why = e.description.lower()
-                if "administrator" not in why and "owner" not in why and "not found" not in why:
+                if not any(t in why for t in ("is an administrator", "chat owner", "not found")):
                     log.warning("Stripe: kunde inte ta bort en medlem (%s)", e.status)
                     continue
             except OSError:
@@ -6408,7 +6491,6 @@ class Bot:
         done = []
         group = str(tg.chat_id)
         link = self.store.get_setting(f"join:link:{group}") or ""
-        price = money(float(self.cfg.get("trial_price") or 49))
         for user_id, chat, expires, plan in self.store.trials_to_warn(now):
             what = "Ditt vunna medlemskap" if plan == "vinst" else "Din provvecka"
             try:
@@ -6426,7 +6508,7 @@ class Bot:
                 http_post_json(f"{tg.api}/unbanChatMember", {"chat_id": chat, "user_id": user_id, "only_if_banned": True})
             except NotifyError as e:
                 why = e.description.lower()
-                if "administrator" not in why and "owner" not in why and "not found" not in why:
+                if not any(t in why for t in ("is an administrator", "chat owner", "not found")):
                     if not getattr(self, "_trial_warned", False):
                         self._trial_warned = True
                         log.warning("Provvecka: kunde inte ta bort en medlem (%s) – boten behöver rätten "
@@ -6838,6 +6920,8 @@ class Bot:
         except Exception as e:
             log.warning("Kunde inte skicka en privat bevakning (%s)", type(e).__name__)
 
+    PRIVATE_STALE = 86400  # en bevakning som inte kollats på så här länge börjar om tyst
+
     def check_private_watches(self, max_queries: int = 4, deadline: float | None = None) -> int:
         """/bevaka för märken som gruppen inte bevakar: boten söker själv och skickar bra annonser privat.
         Inget av det postas i gruppen."""
@@ -6863,7 +6947,9 @@ class Bot:
             name = f"privat:{key}"
             search = build_search({"name": name, "query": groups[key][0][1], "catalog": catalogs, "resale": 1,
                                    "max_price": 1_000_000, "min_profit": 0}, self.cfg)
-            first = not self.store.is_initialized(name)
+            last = float(self.store.get_setting(f"pw:last:{key}") or 0)
+            # Ny, eller återupptagen efter ett uppehåll: börja tyst, annars skickas gamla annonser som nya.
+            first = not self.store.is_initialized(name) or 0 < last < now - self.PRIVATE_STALE
             try:
                 items = self.client.fetch(search, 1, price_cap=False)
                 for page in range(2, 4):  # är allt på sidan nytt kan fler ha kommit – bläddra vidare
@@ -6878,7 +6964,11 @@ class Bot:
             items = list({it.id: it for it in items}.values())
             self.store.set_setting(f"pw:last:{key}", str(int(now)))
             wanted = words(key)
-            items = [it for it in items if all(w in set(words(f"{it.brand} {it.title}")) for w in wanted)]
+            matching = [it for it in items if all(w in set(words(f"{it.brand} {it.title}")) for w in wanted)]
+            for it in items:  # även de som inte passar är sedda – annars bläddras det vidare i onödan varje gång
+                if it not in matching and self.store.seen_price(it.id, name) is None:
+                    self.store.mark_seen(it.id, it.price, name)
+            items = matching
             prices = sorted(it.price for it in items)
             if len(prices) >= 8:
                 self.store.set_setting(f"pw:median:{key}", str(prices[(len(prices) - 1) // 2]))
@@ -6892,7 +6982,10 @@ class Bot:
                 self.store.mark_seen(it.id, it.price, name)
                 if first:
                     continue  # första gången: bara spara det som redan finns
+                told: set[int] = set()  # samma person kan ha flera bevakningar som passar (t.ex. två storlekar)
                 for user_id, query, sizes, max_price, mode in groups[key]:
+                    if user_id in told:
+                        continue
                     if not tg.is_member(user_id):
                         self.store.pause_watches(user_id)  # har lämnat gruppen – bara för medlemmar
                         continue
@@ -6912,6 +7005,7 @@ class Bot:
                                               "min_roi_percent": -1e9, "sizes": sizes}, self.cfg)
                         if not evaluate(it, check, self.cfg)[0]:
                             continue
+                    told.add(user_id)
                     many[user_id] = many.get(user_id, 0) + 1
                     if many[user_id] > self.PRIVATE_BURST:
                         if many[user_id] == self.PRIVATE_BURST + 1:
@@ -7045,13 +7139,16 @@ class Bot:
                              (self.discord_giveaway, "veckans giveaway"),
                              (self.discord_vip_count, "antalet VIP-medlemmar i Discord"),
                              (self.check_subscriptions, "kortprenumerationerna")):
+            error = None
             try:
                 report()
             except Exception as e:
                 log.exception("Kunde inte skicka %s", what)
-                self.job_result(what, e)
-            else:
-                self.job_result(what, None)
+                error = e
+            try:
+                self.job_result(what, error)
+            except Exception as e:  # t.ex. låst databas – resten av jobben ska köras ändå
+                log.warning("Kunde inte spara hur det gick för %s (%s)", what, type(e).__name__)
 
     JOB_FAILS = 3   # körningar i rad som ett jobb får misslyckas innan ägaren får veta det
 

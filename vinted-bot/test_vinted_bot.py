@@ -1469,6 +1469,26 @@ class StripeTests(unittest.TestCase):
         self.assertEqual(self.store.membership(8)[1], "stripe")
         self.assertNotIn("Tack för din ansökan", " ".join(str(p) for _, p in self.sent))  # ingen vanlig ansökan
 
+    def test_payment_is_not_forgotten_when_telegram_fails(self):
+        self.listener.stripe().checkout_link(self.store, "dc:42")
+        self.listener.stripe().checkout_link(self.store, "dc:43")
+        self.fake.pay("cs_1")
+        ok = vb.http_post_json.side_effect
+
+        def broken(url, payload, timeout=20):
+            if url.endswith("/createChatInviteLink"):
+                raise vb.NotifyError(500, "{}")
+            return ok(url, payload, timeout)
+        vb.http_post_json.side_effect = broken
+        with self.assertLogs("vinted-bot", "WARNING"):
+            for _ in range(5):
+                self.assertEqual(self.listener.stripe_check(self.store), 0)
+        self.assertEqual(sum("kan inte släppa in" in str(p.get("text")) for _, p in self.sent), 1)   # ägaren en gång
+        vb.http_post_json.side_effect = ok
+        self.assertEqual(self.listener.stripe_check(self.store), 1)
+        self.assertEqual(json.loads(self.store.get_setting("dpay:user:42"))["link"], "https://t.me/+stripe1")
+        self.assertEqual(self.listener.stripe_check(self.store), 0)
+
     def test_ended_subscriptions_are_removed_from_the_group(self):
         self.store.set_membership(7, self.GROUP, "stripe")
         self.store.set_setting("stripe:sub:7", json.dumps({"sub": "sub_7", "customer": "cus_7"}))
@@ -2258,7 +2278,7 @@ class GroupFeatureTests(unittest.TestCase):
         self.assertEqual(row, (self.GROUP, 100, 42, "photo"))
 
     def test_prune_forgets_old_claims(self):
-        self.sent_ago(15 * 86400, message_id=1)
+        self.sent_ago(50 * 86400, message_id=1)
         self.sent_ago(3600, message_id=2)
         for message_id in (1, 2, 3):
             self.store.set_setting(f"claim:{self.GROUP}:{message_id}", "{}")
@@ -3021,6 +3041,7 @@ class StatsTopicTests(unittest.TestCase):
         first = bot.stats_page(day)
         it = item(id=5)
         store.log_deal(vb.Deal(it, "Test", resale=400, cost=200, profit=200, roi=1))
+        store.record_sent("-1001", 5, 5, "photo", "x", "u")
         self.assertEqual(bot.stats_page(day.replace(hour=20)), first)          # samma dag: oförändrad
         self.assertIn("1 fynd", bot.stats_page(day + vb.timedelta(days=1)))
 
@@ -3159,6 +3180,31 @@ class WatchEverythingTests(unittest.TestCase):
         self.assertEqual(len(got), self.bot.PRIVATE_BURST + 1)
         self.assertIn("price_to=200", json.dumps(self.sent[-1]))
 
+    def test_resumed_watch_starts_silently(self):
+        self.store.add_watch(7, "Nudie", [], 200, "allt")
+        self.look(self.nudie(1, 150))
+        key = self.store.db.execute("SELECT key FROM settings WHERE key LIKE 'pw:last:%'").fetchone()[0]
+        self.store.set_setting(key, str(int(time.time()) - 5 * 86400))              # borttagen och tillagd igen senare
+        self.client.pages = {1: [self.nudie(i, 100) for i in range(2, 9)]}
+        self.sent.clear()
+        self.bot.check_private_watches()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.look(self.nudie(20, 100), self.nudie(2, 100)), [("7", "Nudie 20")])
+
+    def test_two_matching_watches_send_one_message(self):
+        self.store.add_watch(7, "Nudie", ["L"], 200, "allt")
+        self.store.add_watch(7, "Nudie", ["L", "M"], 200, "allt")
+        self.look(self.nudie(1, 150, size="L"))
+        self.assertEqual(self.look(self.nudie(2, 150, size="L")), [("7", "Nudie 2")])
+
+    def test_listings_that_do_not_match_are_remembered(self):
+        self.store.add_watch(7, "Nudie", [], 200, "allt")
+        other = [item(id=50, brand="Diesel", title="Byxor")]
+        self.look(*other)
+        self.client.calls.clear()
+        self.look(*other)
+        self.assertEqual(self.client.calls, [1])                                    # bläddrar inte vidare i onödan
+
     def test_group_deals_respect_the_max_price_and_are_not_sent_twice(self):
         self.store.add_watch(7, "Nudie", [], 200, "allt")
         self.store.add_watch(8, "Nudie", [], 200)
@@ -3206,6 +3252,187 @@ class WatchEverythingTests(unittest.TestCase):
         self.assertIn("alla nya annonser som kostar högst 150 kr", say(8, "/bevaka Nudie allt max 150")["text"])
         self.assertEqual(len(self.store.watches(7)), 1)                        # byter ut den gamla
         self.assertEqual(list(self.store.watch_max_prices(7).values()), [150])
+
+
+class BugHuntTests(unittest.TestCase):
+    """Fel som hittades i genomgången 21/12 – ett test per fel."""
+
+    def setUp(self):
+        self.store = vb.Store(":memory:")
+        self.addCleanup(self.store.db.close)
+
+    def deals(self, n, age_days, status=None, first=1):
+        ts = int(time.time() - age_days * 86400)
+        for i in range(first, first + n):
+            self.store.log_deal(vb.Deal(item(id=i), "Test", resale=400, cost=200, profit=200, roi=1))
+            self.store.record_sent("-1001", i, i, "photo", "x", "u")
+            self.store.db.execute("UPDATE deals SET ts = ? WHERE item_id = ?", (ts, i))
+            self.store.db.execute("UPDATE sent SET ts = ?, status = ?, sold_after = ? WHERE item_id = ?",
+                                  (ts, status, 600 if status else None, i))
+
+    def test_sold_deals_still_count_after_the_cleanup(self):
+        now = int(time.time())
+        self.deals(10, 20, "SÅLD")
+        self.deals(10, 3, "SÅLD", first=11)
+        self.store.prune()
+        self.assertEqual(self.store.search_outcomes("Test", now - 30 * 86400, now), (20, 20, 600))
+        self.assertEqual([r[3] for r in self.store.deal_outcomes(now - 30 * 86400)], ["SÅLD"] * 20)
+
+    def test_deals_without_a_saved_post_are_not_counted_as_unsold(self):
+        now = int(time.time())
+        self.deals(4, 3, "SÅLD")
+        self.deals(4, 20, None, first=5)
+        self.store.db.execute("DELETE FROM sent WHERE item_id >= 5")                # städades bort av den gamla versionen
+        self.assertEqual(self.store.search_outcomes("Test", now - 30 * 86400, now)[:2], (4, 4))
+        self.assertEqual(len(self.store.deal_outcomes(now - 30 * 86400)), 4)
+
+    def test_sold_wins_over_a_deleted_copy(self):
+        self.deals(1, 1, "RADERAD")
+        self.store.record_sent("-1001", 99, 1, "photo", "x", "u")
+        self.store.db.execute("UPDATE sent SET status = 'SÅLD', sold_after = 60 WHERE message_id = 99")
+        self.assertEqual(self.store.deal_outcomes(0)[0][3:], ("SÅLD", 60))
+
+    def test_old_posts_are_not_checked_again(self):
+        self.deals(1, 20)
+        self.deals(1, 1.1, first=2)
+        self.assertEqual([r[2] for r in self.store.due_sold_checks(10)], [2])
+
+    def test_a_failing_alarm_does_not_stop_the_other_jobs(self):
+        bot = vb.Bot(make_cfg(), [], FakeClient(), self.store, [])
+        ran = []
+        with mock.patch.object(bot, "job_result", side_effect=sqlite3.OperationalError("database is locked")), \
+                mock.patch.object(bot, "check_subscriptions", side_effect=lambda: ran.append(1)), \
+                self.assertLogs("vinted-bot", "WARNING"):
+            bot.try_daily_summary()
+        self.assertEqual(ran, [1])
+
+    def test_update_json_keeps_what_others_saved(self):
+        self.store.set_setting("k", json.dumps({"a": 1, "b": 2}))
+        self.assertEqual(self.store.update_json("k", b=3), {"a": 1, "b": 3})
+        self.assertEqual(json.loads(self.store.get_setting("k")), {"a": 1, "b": 3})
+
+
+class DiscordBugHuntTests(unittest.TestCase):
+    PNG = [{"url": "https://cdn.example/k.png", "content_type": "image/png"}]
+
+    def setUp(self):
+        self.store = vb.Store(":memory:")
+        self.addCleanup(self.store.db.close)
+        self.posts, self.inbox, self.fail = [], {}, {}
+        self.on_read = None
+        self.lis = vb.DiscordListener("tok", Path(":memory:"), make_cfg(), [], api=self.api)
+        self.to_owner = []
+        outer = self
+
+        class Telegram:
+            def owner(self, store):
+                return "1"
+
+            def to_applications(self, store, method, payload):
+                outer.to_owner.append((method, payload))
+                return True
+        self.lis.telegram = Telegram()
+
+    def api(self, token, method, path, payload=None, timeout=20):
+        if path == "/users/@me/guilds":
+            return [{"id": "9"}]
+        thread = path.split("/")[2]
+        if method == "GET" and "/messages?" in path:
+            if self.on_read:
+                self.on_read()
+            after = int(path.split("after=")[1].split("&")[0])
+            return [m for m in self.inbox.get(thread, []) if int(m["id"]) > after]
+        if method == "POST":
+            if thread in self.fail:
+                raise vb.NotifyError(self.fail[thread], "{}")
+            self.posts.append((thread, payload["content"]))
+        return {}
+
+    def buyer(self, user, **kw):
+        self.store.set_setting(f"dpay:user:{user}", json.dumps({
+            "thread": f"5{user}", "name": f"Köpare {user}", "status": "betalar", "last": "1", "since": int(time.time()),
+            "owner_added": True, **kw}))
+
+    def state(self, user):
+        return json.loads(self.store.get_setting(f"dpay:user:{user}"))
+
+    def test_approval_while_the_thread_is_read_is_not_lost(self):
+        self.buyer(7, status="väntar")
+        self.on_read = lambda: self.store.update_json("dpay:user:7", status="godkänd", link="https://t.me/+x", notify=True)
+        self.inbox["57"] = [{"id": "20", "content": "hej?", "author": {"id": "7"}}]
+        self.lis.check_purchases(self.store)
+        self.assertEqual((self.state(7)["status"], self.state(7)["notify"]), ("godkänd", True))
+        self.on_read = None
+        self.lis.check_purchases(self.store)
+        self.assertIn("https://t.me/+x", self.posts[-1][1])
+        self.assertFalse(self.state(7)["notify"])
+
+    def test_error_after_a_screenshot_does_not_send_it_twice(self):
+        self.buyer(7)
+        self.inbox["57"] = [{"id": "20", "content": "", "author": {"id": "7"}, "attachments": self.PNG}]
+        self.fail["57"] = 500
+        for _ in range(3):
+            try:
+                self.lis.check_purchases(self.store)
+            except vb.NotifyError:
+                pass
+        self.assertEqual(len(self.to_owner), 1)
+        self.assertEqual(self.state(7)["status"], "väntar")
+
+    def test_one_broken_thread_does_not_block_the_other_buyers(self):
+        self.buyer(7, status="godkänd", link="https://t.me/+a", notify=True)
+        self.buyer(8, status="godkänd", link="https://t.me/+b", notify=True)
+        self.fail["57"] = 500
+        with self.assertRaises(vb.NotifyError):
+            self.lis.check_purchases(self.store)
+        self.assertEqual([t for t, _ in self.posts], ["58"])
+        self.assertTrue(self.state(7)["notify"])                                    # nytt försök nästa gång
+
+    def test_owner_gets_the_link_when_the_thread_is_deleted(self):
+        self.buyer(7, status="godkänd", link="https://t.me/+a", notify=True)
+        self.fail["57"] = 404
+        self.lis.check_purchases(self.store)
+        self.lis.check_purchases(self.store)
+        (_, message), = self.to_owner                                               # bara en gång
+        self.assertIn("https://t.me/+a", message["text"])
+
+    def test_waiting_payment_can_be_approved_after_a_week(self):
+        self.buyer(7, status="väntar", since=int(time.time()) - 9 * 86400)
+        self.buyer(8, since=int(time.time()) - 9 * 86400)
+        self.lis.check_purchases(self.store)
+        self.assertEqual((self.state(7)["status"], self.state(8)["status"]), ("väntar", "gammal"))
+
+    def test_someone_who_left_does_not_block_the_others_roles(self):
+        self.store.set_setting("discord:channel:välj-roller", "60")
+        given = []
+        many = [{"id": str(i)} for i in range(1000, 1130)]
+
+        def api(token, method, path, payload=None, timeout=20):
+            if path == "/users/@me/guilds":
+                return [{"id": "9"}]
+            if path.endswith("/pins"):
+                return [{"id": "5", "author": {"bot": True}}]
+            if path.endswith("/roles"):
+                return [{"id": "600", "name": vb.REACTION_ROLES["👖"]}]
+            if "/reactions/" in path:
+                after = int(path.split("after=")[1]) if "after=" in path else 0
+                return [u for u in many if int(u["id"]) > after][:100]
+            if method == "PUT":
+                if "/members/1003/" in path:
+                    raise vb.NotifyError(404, "{}")
+                given.append(path.split("/")[4])
+            return []
+        self.lis.api = api
+        self.lis.sync_reaction_roles(self.store)
+        self.assertEqual(len(given), 129)                                          # alla utom den som lämnat
+        self.assertEqual(self.lis.sync_reaction_roles(self.store), 0)
+        # Den som kommer tillbaka får sina roller igen
+        self.store.set_setting("discord:gate:done", json.dumps(["1005", "1006"]))
+        given.clear()
+        self.lis.welcome({"id": "1", "author": {"id": "1005"}}, "33", self.store)
+        self.assertEqual(json.loads(self.store.get_setting("discord:gate:done")), ["1006"])
+        self.lis.sync_reaction_roles(self.store)
+        self.assertEqual(given, ["1005"])
 
 
 class SpareTimeTests(unittest.TestCase):
