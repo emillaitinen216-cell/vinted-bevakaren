@@ -1,0 +1,39 @@
+# Märkeskoll: mäter hur bra märken säljer på Vinted innan de läggs till i boten (pris, nya annonser per dygn och
+# hur många av de billiga som försvinner under väntetiden). Bara öppna annonsuppgifter, inget om gruppen.
+name: Märkeskoll
+
+on:
+  workflow_dispatch:
+    inputs:
+      vanta:
+        description: "Minuter mellan mätningarna"
+        default: "45"
+
+permissions:
+  contents: read
+
+jobs:
+  mat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        del: [1, 2, 3, 4, 5]
+    defaults:
+      run:
+        working-directory: vinted-bot
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: vinted-bot/requirements.txt
+      - run: pip install -q -r requirements.txt
+      - name: Mät
+        env:
+          VANTA: ${{ inputs.vanta }}
+        run: |
+          python marken_koll.py kandidater.yaml --vanta "$VANTA" --del ${{ matrix.del }}/5 > resultat.json
+          echo "RESULTAT:$(gzip -c resultat.json | base64 -w0)"

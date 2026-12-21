@@ -1,0 +1,768 @@
+- namn: REF ralph lauren tröjor
+  sök: ralph lauren
+  kategori: &id001
+  - 79
+  märken:
+  - Ralph Lauren
+- namn: REF nike shox skor
+  sök: nike shox
+  kategori: &id004
+  - 1231
+  märken:
+  - Nike
+- namn: REF stone island tröjor
+  sök: stone island
+  kategori: *id001
+  märken:
+  - Stone Island
+- namn: REF moose knuckles ytterplagg
+  sök: moose knuckles
+  kategori: &id003
+  - 1206
+  märken:
+  - Moose Knuckles
+- namn: REF dondup jeans
+  sök: dondup
+  kategori: &id002
+  - 257
+  märken:
+  - Dondup
+- namn: REF acne studios tröjor
+  sök: acne studios
+  kategori: *id001
+  märken:
+  - Acne Studios
+- namn: REF hollister tröjor
+  sök: hollister
+  kategori: *id001
+  märken:
+  - Hollister
+- namn: REF nudie jeans
+  sök: nudie
+  kategori: *id002
+  märken:
+  - Nudie
+- namn: REF herno ytterplagg
+  sök: herno
+  kategori: *id003
+  märken:
+  - Herno
+- namn: REF c.p. company tröjor
+  sök: c.p. company
+  kategori: *id001
+  märken:
+  - C.P. Company
+- namn: REF stüssy tröjor
+  sök: stüssy
+  kategori: *id001
+  märken:
+  - Stüssy
+- namn: REF jacob cohen jeans
+  sök: jacob cohen
+  kategori: *id002
+  märken:
+  - Jacob Cohën
+  - Jacob Cohen
+- namn: REF lanvin skor
+  sök: lanvin
+  kategori: *id004
+  märken:
+  - Lanvin
+- namn: REF maison margiela skor
+  sök: maison margiela
+  kategori: *id004
+  märken:
+  - Maison Margiela
+- namn: Lacoste tröjor
+  sök: lacoste
+  kategori: *id001
+  märken:
+  - Lacoste
+- namn: Gant tröjor
+  sök: gant
+  kategori: *id001
+  märken:
+  - Gant
+- namn: Fred Perry tröjor
+  sök: fred perry
+  kategori: *id001
+  märken:
+  - Fred Perry
+- namn: Tommy Hilfiger tröjor
+  sök: tommy hilfiger
+  kategori: *id001
+  märken:
+  - Tommy Hilfiger
+- namn: Hugo Boss tröjor
+  sök: hugo boss
+  kategori: *id001
+  märken:
+  - Boss
+  - Hugo Boss
+- namn: Corteiz tröjor
+  sök: corteiz
+  kategori: *id001
+  märken:
+  - Corteiz
+- namn: Trapstar tröjor
+  sök: trapstar
+  kategori: *id001
+  märken:
+  - Trapstar
+- namn: Palace tröjor
+  sök: palace
+  kategori: *id001
+  märken:
+  - Palace
+- namn: Bape tröjor
+  sök: bape
+  kategori: *id001
+  märken:
+  - Bape
+  - A Bathing Ape
+- namn: Casablanca tröjor
+  sök: casablanca
+  kategori: *id001
+  märken:
+  - Casablanca
+- namn: Kenzo tröjor
+  sök: kenzo
+  kategori: *id001
+  märken:
+  - Kenzo
+- namn: Dsquared2 tröjor
+  sök: dsquared2
+  kategori: *id001
+  märken:
+  - Dsquared2
+- namn: Loro Piana tröjor
+  sök: loro piana
+  kategori: *id001
+  märken:
+  - Loro Piana
+- namn: Brunello Cucinelli tröjor
+  sök: brunello cucinelli
+  kategori: *id001
+  märken:
+  - Brunello Cucinelli
+- namn: Zegna tröjor
+  sök: zegna
+  kategori: *id001
+  märken:
+  - Zegna
+- namn: Missoni tröjor
+  sök: missoni
+  kategori: *id001
+  märken:
+  - Missoni
+- namn: Vivienne Westwood tröjor
+  sök: vivienne westwood
+  kategori: *id001
+  märken:
+  - Vivienne Westwood
+- namn: Ed Hardy tröjor
+  sök: ed hardy
+  kategori: *id001
+  märken:
+  - Ed Hardy
+- namn: Affliction tröjor
+  sök: affliction
+  kategori: *id001
+  märken:
+  - Affliction
+- namn: Von Dutch tröjor
+  sök: von dutch
+  kategori: *id001
+  märken:
+  - Von Dutch
+- namn: Arc'Teryx tröjor
+  sök: arc'teryx
+  kategori: *id001
+  märken:
+  - Arc'teryx
+- namn: Canada Goose tröjor
+  sök: canada goose
+  kategori: *id001
+  märken:
+  - Canada Goose
+- namn: Comme Des Garcons tröjor
+  sök: comme des garcons
+  kategori: *id001
+  märken:
+  - Comme des Garçons
+  - Comme des Garcons
+- namn: Maison Kitsune tröjor
+  sök: maison kitsune
+  kategori: *id001
+  märken:
+  - Maison Kitsuné
+  - Maison Kitsune
+- namn: Represent tröjor
+  sök: represent
+  kategori: *id001
+  märken:
+  - Represent
+- namn: Dale Of Norway tröjor
+  sök: dale of norway
+  kategori: *id001
+  märken:
+  - Dale Of Norway
+- namn: Brandy Melville tröjor
+  sök: brandy melville
+  kategori: *id001
+  märken:
+  - Brandy Melville
+- namn: American Eagle tröjor
+  sök: american eagle
+  kategori: *id001
+  märken:
+  - American Eagle
+- namn: Gap tröjor
+  sök: gap
+  kategori: *id001
+  märken:
+  - Gap
+- namn: Aape tröjor
+  sök: aape
+  kategori: *id001
+  märken:
+  - Aape
+- namn: Chrome Hearts tröjor
+  sök: chrome hearts
+  kategori: *id001
+  märken:
+  - Chrome Hearts
+- namn: Paul & Shark tröjor
+  sök: paul & shark
+  kategori: *id001
+  märken:
+  - Paul & Shark
+- namn: Eytys tröjor
+  sök: eytys
+  kategori: *id001
+  märken:
+  - Eytys
+- namn: Belstaff tröjor
+  sök: belstaff
+  kategori: *id001
+  märken:
+  - Belstaff
+- namn: Filippa K tröjor
+  sök: filippa k
+  kategori: *id001
+  märken:
+  - Filippa K
+- namn: Tiger Of Sweden tröjor
+  sök: tiger of sweden
+  kategori: *id001
+  märken:
+  - Tiger Of Sweden
+- namn: Morris tröjor
+  sök: morris
+  kategori: *id001
+  märken:
+  - Morris
+- namn: John Smedley tröjor
+  sök: john smedley
+  kategori: *id001
+  märken:
+  - John Smedley
+- namn: Polar Skate tröjor
+  sök: polar skate
+  kategori: *id001
+  märken:
+  - Polar Skate
+- namn: Drole De Monsieur tröjor
+  sök: drole de monsieur
+  kategori: *id001
+  märken:
+  - Drôle de Monsieur
+  - Drole de Monsieur
+- namn: Lyle & Scott tröjor
+  sök: lyle & scott
+  kategori: *id001
+  märken:
+  - Lyle & Scott
+- namn: Aeropostale tröjor
+  sök: aeropostale
+  kategori: *id001
+  märken:
+  - Aeropostale
+  - Aéropostale
+- namn: Oakley tröjor
+  sök: oakley
+  kategori: *id001
+  märken:
+  - Oakley
+- namn: Belstaff ytterplagg
+  sök: belstaff
+  kategori: *id003
+  märken:
+  - Belstaff
+- namn: Filson ytterplagg
+  sök: filson
+  kategori: *id003
+  märken:
+  - Filson
+- namn: Schott ytterplagg
+  sök: schott
+  kategori: *id003
+  märken:
+  - Schott
+- namn: Ten C ytterplagg
+  sök: ten c
+  kategori: *id003
+  märken:
+  - Ten C
+- namn: Helly Hansen ytterplagg
+  sök: helly hansen
+  kategori: *id003
+  märken:
+  - Helly Hansen
+- namn: Klättermusen ytterplagg
+  sök: klättermusen
+  kategori: *id003
+  märken:
+  - Klättermusen
+  - Klattermusen
+- namn: 66 North ytterplagg
+  sök: 66 north
+  kategori: *id003
+  märken:
+  - 66 North
+  - 66°North
+  - '66'
+- namn: Avirex ytterplagg
+  sök: avirex
+  kategori: *id003
+  märken:
+  - Avirex
+- namn: Nobis ytterplagg
+  sök: nobis
+  kategori: *id003
+  märken:
+  - Nobis
+- namn: Save The Duck ytterplagg
+  sök: save the duck
+  kategori: *id003
+  märken:
+  - Save The Duck
+- namn: Allsaints ytterplagg
+  sök: allsaints
+  kategori: *id003
+  märken:
+  - Allsaints
+- namn: Oakley ytterplagg
+  sök: oakley
+  kategori: *id003
+  märken:
+  - Oakley
+- namn: Bogner ytterplagg
+  sök: bogner
+  kategori: *id003
+  märken:
+  - Bogner
+- namn: Moorer ytterplagg
+  sök: moorer
+  kategori: *id003
+  märken:
+  - Moorer
+- namn: Polo Sport ytterplagg
+  sök: polo sport
+  kategori: *id003
+  märken:
+  - Polo
+- namn: Nike Acg ytterplagg
+  sök: nike acg
+  kategori: *id003
+  märken:
+  - Nike
+- namn: Mackintosh ytterplagg
+  sök: mackintosh
+  kategori: *id003
+  märken:
+  - Mackintosh
+- namn: Aigle ytterplagg
+  sök: aigle
+  kategori: *id003
+  märken:
+  - Aigle
+- namn: Lacoste ytterplagg
+  sök: lacoste
+  kategori: *id003
+  märken:
+  - Lacoste
+- namn: Gant ytterplagg
+  sök: gant
+  kategori: *id003
+  märken:
+  - Gant
+- namn: Hugo Boss ytterplagg
+  sök: hugo boss
+  kategori: *id003
+  märken:
+  - Boss
+  - Hugo Boss
+- namn: Tommy Hilfiger ytterplagg
+  sök: tommy hilfiger
+  kategori: *id003
+  märken:
+  - Tommy Hilfiger
+- namn: Tiger Of Sweden ytterplagg
+  sök: tiger of sweden
+  kategori: *id003
+  märken:
+  - Tiger Of Sweden
+- namn: Oscar Jacobson ytterplagg
+  sök: oscar jacobson
+  kategori: *id003
+  märken:
+  - Oscar Jacobson
+- namn: Pelle Pelle ytterplagg
+  sök: pelle pelle
+  kategori: *id003
+  märken:
+  - Pelle Pelle
+- namn: Spyder ytterplagg
+  sök: spyder
+  kategori: *id003
+  märken:
+  - Spyder
+- namn: Diesel ytterplagg
+  sök: diesel
+  kategori: *id003
+  märken:
+  - Diesel
+- namn: Loro Piana ytterplagg
+  sök: loro piana
+  kategori: *id003
+  märken:
+  - Loro Piana
+- namn: Zegna ytterplagg
+  sök: zegna
+  kategori: *id003
+  märken:
+  - Zegna
+- namn: Fay ytterplagg
+  sök: fay
+  kategori: *id003
+  märken:
+  - Fay
+- namn: Peuterey ytterplagg
+  sök: peuterey
+  kategori: *id003
+  märken:
+  - Peuterey
+- namn: Blauer ytterplagg
+  sök: blauer
+  kategori: *id003
+  märken:
+  - Blauer
+- namn: Dolomite ytterplagg
+  sök: dolomite
+  kategori: *id003
+  märken:
+  - Dolomite
+- namn: Mammut ytterplagg
+  sök: mammut
+  kategori: *id003
+  märken:
+  - Mammut
+- namn: G-Star jeans
+  sök: g-star
+  kategori: *id002
+  märken:
+  - G-Star
+- namn: Ed Hardy jeans
+  sök: ed hardy
+  kategori: *id002
+  märken:
+  - Ed Hardy
+- namn: Dsquared2 jeans
+  sök: dsquared2
+  kategori: *id002
+  märken:
+  - Dsquared2
+- namn: Purple Brand jeans
+  sök: purple brand
+  kategori: *id002
+  märken:
+  - Purple
+- namn: Amiri jeans
+  sök: amiri
+  kategori: *id002
+  märken:
+  - Amiri
+- namn: Jnco jeans
+  sök: jnco
+  kategori: *id002
+  märken:
+  - Jnco
+- namn: Southpole jeans
+  sök: southpole
+  kategori: *id002
+  märken:
+  - Southpole
+- namn: Ksubi jeans
+  sök: ksubi
+  kategori: *id002
+  märken:
+  - Ksubi
+- namn: 7 For All Mankind jeans
+  sök: 7 for all mankind
+  kategori: *id002
+  märken:
+  - 7 For All Mankind
+- namn: Tommy Hilfiger jeans
+  sök: tommy hilfiger
+  kategori: *id002
+  märken:
+  - Tommy Hilfiger
+- namn: Armani Jeans jeans
+  sök: armani jeans
+  kategori: *id002
+  märken:
+  - Armani
+- namn: Polar Big Boy jeans
+  sök: polar big boy
+  kategori: *id002
+  märken:
+  - Polar
+- namn: Acne Studios jeans
+  sök: acne studios
+  kategori: *id002
+  märken:
+  - Acne Studios
+- namn: Lee jeans
+  sök: lee
+  kategori: *id002
+  märken:
+  - Lee
+- namn: Wrangler jeans
+  sök: wrangler
+  kategori: *id002
+  märken:
+  - Wrangler
+- namn: Affliction jeans
+  sök: affliction
+  kategori: *id002
+  märken:
+  - Affliction
+- namn: Gas jeans
+  sök: gas
+  kategori: *id002
+  märken:
+  - Gas
+- namn: Energie jeans
+  sök: energie
+  kategori: *id002
+  märken:
+  - Energie
+- namn: Hugo Boss jeans
+  sök: hugo boss
+  kategori: *id002
+  märken:
+  - Boss
+  - Hugo Boss
+- namn: Citizens Of Humanity jeans
+  sök: citizens of humanity
+  kategori: *id002
+  märken:
+  - Citizens Of Humanity
+- namn: Golden Goose skor
+  sök: golden goose
+  kategori: *id004
+  märken:
+  - Golden Goose
+- namn: Common Projects skor
+  sök: common projects
+  kategori: *id004
+  märken:
+  - Common Projects
+- namn: Autry skor
+  sök: autry
+  kategori: *id004
+  märken:
+  - Autry
+- namn: Hogan skor
+  sök: hogan
+  kategori: *id004
+  märken:
+  - Hogan
+- namn: Tods skor
+  sök: tods
+  kategori: *id004
+  märken:
+  - Tod's
+  - Tods
+- namn: Santoni skor
+  sök: santoni
+  kategori: *id004
+  märken:
+  - Santoni
+- namn: Loake skor
+  sök: loake
+  kategori: *id004
+  märken:
+  - Loake
+- namn: Churchs skor
+  sök: churchs
+  kategori: *id004
+  märken:
+  - Church's
+  - Churchs
+  - Church
+- namn: Crockett Jones skor
+  sök: crockett jones
+  kategori: *id004
+  märken:
+  - Crockett & Jones
+  - Crockett
+- namn: Birkenstock Boston skor
+  sök: birkenstock boston
+  kategori: *id004
+  märken:
+  - Birkenstock
+- namn: Timberland skor
+  sök: timberland
+  kategori: *id004
+  märken:
+  - Timberland
+- namn: Ugg skor
+  sök: ugg
+  kategori: *id004
+  märken:
+  - UGG
+- namn: Air Max Plus Tn skor
+  sök: air max plus tn
+  kategori: *id004
+  märken:
+  - Nike
+- namn: Air Max 95 skor
+  sök: air max 95
+  kategori: *id004
+  märken:
+  - Nike
+- namn: Jordan 4 skor
+  sök: jordan 4
+  kategori: *id004
+  märken:
+  - Jordan
+  - Nike
+- namn: Prada skor
+  sök: prada
+  kategori: *id004
+  märken:
+  - Prada
+- namn: Gucci skor
+  sök: gucci
+  kategori: *id004
+  märken:
+  - Gucci
+- namn: Balenciaga skor
+  sök: balenciaga
+  kategori: *id004
+  märken:
+  - Balenciaga
+- namn: Louboutin skor
+  sök: louboutin
+  kategori: *id004
+  märken:
+  - Louboutin
+- namn: Hoka skor
+  sök: hoka
+  kategori: *id004
+  märken:
+  - Hoka
+- namn: Mizuno skor
+  sök: mizuno
+  kategori: *id004
+  märken:
+  - Mizuno
+- namn: Blundstone skor
+  sök: blundstone
+  kategori: *id004
+  märken:
+  - Blundstone
+- namn: Axel Arigato skor
+  sök: axel arigato
+  kategori: *id004
+  märken:
+  - Axel Arigato
+- namn: Clarks Wallabee skor
+  sök: clarks wallabee
+  kategori: *id004
+  märken:
+  - Clarks
+- namn: Magnanni skor
+  sök: magnanni
+  kategori: *id004
+  märken:
+  - Magnanni
+- namn: Moncler skor
+  sök: moncler
+  kategori: *id004
+  märken:
+  - Moncler
+- namn: Bottega Veneta skor
+  sök: bottega veneta
+  kategori: *id004
+  märken:
+  - Bottega Veneta
+- namn: Onitsuka Tiger skor
+  sök: onitsuka tiger
+  kategori: *id004
+  märken:
+  - Onitsuka Tiger
+- namn: Alexander Mcqueen skor
+  sök: alexander mcqueen
+  kategori: *id004
+  märken:
+  - Alexander Mcqueen
+- namn: Puma Speedcat skor
+  sök: puma speedcat
+  kategori: *id004
+  märken:
+  - Puma
+- namn: Zegna skor
+  sök: zegna
+  kategori: *id004
+  märken:
+  - Zegna
+- namn: Loro Piana skor
+  sök: loro piana
+  kategori: *id004
+  märken:
+  - Loro Piana
+- namn: Morjas skor
+  sök: morjas
+  kategori: *id004
+  märken:
+  - Morjas
+- namn: Tricker skor
+  sök: tricker
+  kategori: *id004
+  märken:
+  - Tricker
+- namn: Eton skjortor
+  sök: eton
+  kategori: &id005
+  - 536
+  märken:
+  - Eton
+- namn: Stenströms skjortor
+  sök: stenströms
+  kategori: *id005
+  märken:
+  - Stenströms
+  - Stenstroms
+- namn: Lacoste skjortor
+  sök: lacoste
+  kategori: *id005
+  märken:
+  - Lacoste
+- namn: Barba Napoli skjortor
+  sök: barba napoli
+  kategori: *id005
+  märken:
+  - Barba
