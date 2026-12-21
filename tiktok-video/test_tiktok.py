@@ -106,6 +106,8 @@ class TikTokTests(unittest.TestCase):
             self.assertEqual(sent[0][2]["chat_id"], "55")
             self.assertIn("hej &lt;b&gt;", sent[0][2]["caption"])
             self.assertIn("/tiktok ditt-kontonamn", sent[0][2]["caption"])
+            self.assertIn("Ditt varumärke", sent[0][2]["caption"])
+            self.assertLess(len(sent[0][2]["caption"]) + 300, 1024)  # Telegrams gräns, med plats för en lång bildtext
             state = json.loads(used.read_text())
             self.assertEqual(list(state["used"]), ["9"])
             self.assertEqual((state["videor"][0]["stil"], state["videor"][0]["text"]), ("fynd", "hej <b>"))

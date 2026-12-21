@@ -243,6 +243,9 @@ def main() -> None:
         upload(token, "sendVideo", {"chat_id": chat, "width": 1080, "height": 1920, "supports_streaming": "true", "parse_mode": "HTML",
                "caption": f"<b>🎬 Dagens TikTok-video {info['nummer']}</b>\nSpara videon, lägg upp den på TikTok och klistra in "
                           f"texten (tryck på den för att kopiera):\n\n<code>{escape(info['text'], quote=False)}</code>"
+                          "\n\n⚠️ Videon är reklam för din grupp, och TikTok kräver att det märks. Annars kan den stoppas från För dig. "
+                          "Innan du lägger upp: <b>Fler alternativ</b> › innehållsdeklaration och annonser › slå på › "
+                          "<b>Ditt varumärke</b>."
                           + ("" if account else "\n\n📊 Skriv <code>/tiktok ditt-kontonamn</code> till mig, så mäter jag vilka "
                              "videor som går bäst och gör fler sådana.")}, "video", args.video)
         used = {**state["used"], **{str(i): int(now) for i in info["ids"]}}

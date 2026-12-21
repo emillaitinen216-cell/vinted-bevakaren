@@ -54,9 +54,12 @@ const Card: React.FC<{ deal: Deal; place: number }> = ({ deal, place }) => {
         overflow: 'hidden', boxShadow: '0 30px 80px rgba(0,0,0,.5)', transform: `translateY(${(1 - p) * 60}px) scale(${0.94 + 0.06 * p})` }}>
         <Img src={staticFile(deal.photo)} style={{ width: '100%', height: 520, objectFit: 'cover', display: 'block' }} />
         <div style={{ padding: '18px 22px', font: `400 43px/57px Roboto, "Noto Color Emoji", sans-serif`, color: '#111' }}>
+          {/* Elva hela rader får plats – annars syns en halv rad längst ner. */}
+          <div style={{ maxHeight: 11 * 57, overflow: 'hidden' }}>
           <b style={{ fontWeight: 700 }}>{deal.title}</b>
           {deal.lines.map((l, i) => <div key={i} style={{ color: l.startsWith('🏷') ? '#3b8fd6' : undefined,
             ...(i ? {} : { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }) }}>{l}</div>)}
+          </div>
         </div>
       </div>
       {f >= 34 ? <div style={{ position: 'absolute', right: 66, top: 246, background: '#EF4444', color: '#fff', font: `800 46px/1.2 ${INTER}`, padding: '16px 28px',
