@@ -210,6 +210,8 @@ def main(path: str) -> dict:
         "självjustering": tune,
         "trafik_7_dagar": traffic(db, now),
         "marknad": dict(rows("SELECT key, value FROM settings WHERE key LIKE 'market:%'")),
+        "eget_bruk_per_dag": dict(rows("SELECT date(ts, 'unixepoch'), COUNT(*) FROM bargains WHERE ts >= ? GROUP BY 1 ORDER BY 1",
+                                       (now - 14 * DAY,))),
         "märken_7_dagar": dict(rows("SELECT brand, COUNT(DISTINCT item_id) FROM deals WHERE ts >= ? GROUP BY brand",
                                     (now - 7 * DAY,))),
     }
