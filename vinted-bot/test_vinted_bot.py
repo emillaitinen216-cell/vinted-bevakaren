@@ -3102,6 +3102,112 @@ class PrivateWatchTests(unittest.TestCase):
         self.assertIn("Din privata bevakning: Rick Owens (L), max 1 000 kr", texts[1])
 
 
+class WatchEverythingTests(unittest.TestCase):
+    """/bevaka … allt max 200: alla annonser upp till priset, eller bara det boten bedömer som bra fynd."""
+    GROUP = "-1001"
+
+    def setUp(self):
+        self.cfg = make_cfg()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = Path(self.tmp.name) / "bot.db"
+        self.store = vb.Store(self.db)
+        self.addCleanup(self.store.db.close)
+        self.search = make_search(self.cfg)                                   # gruppen bevakar Nudie
+        self.sent = []
+        patcher = mock.patch.object(vb, "http_post_json", side_effect=telegram_with_members(self.sent, {7, 8}))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = FakeClient()
+        self.bot = vb.Bot(self.cfg, [self.search], self.client, self.store,
+                          [vb.TelegramNotifier(TOKEN, self.GROUP, store=self.store)])
+        self.bot._pause = lambda: None
+
+    def look(self, *items):
+        self.client.pages = {1: list(items)}
+        self.store.db.execute("UPDATE settings SET value = '0' WHERE key LIKE 'pw:last:%'")
+        self.sent.clear()
+        self.bot.check_private_watches()
+        return [(p["chat_id"], (p.get("caption") or p.get("text")).split("\n")[1]) for p in self.sent]
+
+    def nudie(self, i, price, **kw):
+        return item(id=i, brand="Nudie Jeans", title=f"Nudie {i}", price=price, total=price + 15, **kw)
+
+    def test_parsing(self):
+        self.assertEqual(vb.split_watch_all("Abercrombie & Fitch allt max 200"), ("Abercrombie & Fitch  max 200", True))
+        self.assertEqual(vb.split_watch_all("Nudie max 200 allt"), ("Nudie max 200", True))
+        self.assertEqual(vb.split_watch_all("Allsaints max 200"), ("Allsaints max 200", False))
+        self.assertTrue(vb.watch_wants_all("allt", 200, True))
+        self.assertFalse(vb.watch_wants_all(None, 200, True))                 # märke i gruppen: som förut tills man väljer
+        self.assertTrue(vb.watch_wants_all(None, 200, False))
+        self.assertFalse(vb.watch_wants_all("allt", None, True))
+
+    def test_everything_up_to_the_price(self):
+        self.store.add_watch(7, "Nudie", [], 200, "allt")
+        self.store.add_watch(8, "Nudie", [], 200)                             # bara gruppens fynd
+        old = [self.nudie(1, 150), self.nudie(2, 260)]
+        self.assertEqual(self.look(*old), [])                                  # börjar tyst
+        self.assertEqual(self.look(self.nudie(3, 199), self.nudie(4, 201), *old), [("7", "Nudie 3")])
+        self.assertEqual(self.look(self.nudie(3, 199), self.nudie(4, 201), *old), [])
+        self.assertEqual(self.look(self.nudie(3, 180), self.nudie(4, 190), *old), [("7", "Nudie 4")])   # sänkt till under 200
+        self.assertIn("📉 Prissänkt från 201 kr", self.sent[0].get("caption") or self.sent[0].get("text"))
+
+    def test_burst_is_capped_with_a_link_to_the_rest(self):
+        self.store.add_watch(7, "Nudie", [], 200, "allt")
+        self.look(self.nudie(1, 150))
+        got = self.look(*[self.nudie(i, 100) for i in range(10, 40)], self.nudie(1, 150))
+        self.assertEqual(len(got), self.bot.PRIVATE_BURST + 1)
+        self.assertIn("price_to=200", json.dumps(self.sent[-1]))
+
+    def test_group_deals_respect_the_max_price_and_are_not_sent_twice(self):
+        self.store.add_watch(7, "Nudie", [], 200, "allt")
+        self.store.add_watch(8, "Nudie", [], 200)
+        deal = lambda i, price: vb.Deal(self.nudie(i, price), "Test", resale=500, cost=price, profit=200, roi=1)  # noqa: E731
+        notify = lambda d: (self.sent.clear(), self.bot.notify_watchers(d, vb.deal_message(d, self.cfg)))[1]      # noqa: E731
+        self.look(self.nudie(1, 150))
+        self.assertEqual(notify(deal(5, 250)), 0)                              # över maxpriset: ignorerades förut
+        self.assertEqual(notify(deal(6, 190)), 2)
+        self.assertEqual(self.look(self.nudie(6, 190), self.nudie(1, 150)), [])  # 7 har redan fått den
+        self.assertEqual(self.look(self.nudie(9, 120), self.nudie(1, 150)), [("7", "Nudie 9")])
+        self.assertEqual(notify(deal(9, 120)), 1)                              # 7 fick den nyss, 8 inte
+        self.assertEqual(self.sent[0]["chat_id"], "8")
+
+    def test_command_and_buttons(self):
+        api = MembersTelegram(members=(7, 8))
+        lis = vb.LegitListener(TOKEN, self.db, self.cfg, [self.search], {}, fixed_chat=self.GROUP, api=api)
+
+        def say(n, text):
+            self.sent.clear()
+            lis.last_command.clear()
+            api.updates = [[tg_msg(n, 7, text, 7, 100, chat_type="private")]]
+            lis.poll(self.store)
+            return self.sent[-1]
+
+        def press(n, data, user=7):
+            self.sent.clear()
+            lis.handle({"update_id": n, "callback_query": {"id": "q", "data": data, "from": {"id": user},
+                                                           "message": {"message_id": 1, "chat": {"id": user, "type": "private"}}}},
+                       self.store)
+
+        self.assertIn("Skriv också ett maxpris", say(1, "/bevaka Nudie allt")["text"])
+        reply = say(2, "/bevaka Nudie max 200")
+        self.assertIn("gruppens fynd här, privat, direkt när de kommer – de som kostar högst 200 kr", reply["text"])
+        (watch_id, *_), = self.store.watches(7)
+        self.assertEqual([r[0]["callback_data"] for r in reply["reply_markup"]["inline_keyboard"]],
+                         [f"watch:allt:{watch_id}", f"watch:fynd:{watch_id}"])
+        press(3, f"watch:allt:{watch_id}", user=8)                             # någon annans bevakning
+        self.assertEqual(self.store.watch_modes(), {})
+        press(4, f"watch:allt:{watch_id}")
+        self.assertEqual(self.store.watch_modes(), {watch_id: "allt"})
+        self.assertIn("varje ny annons som kostar högst 200 kr", self.sent[-1]["text"])
+        self.assertIn("1. Nudie, max 200 kr – 📦 allt", say(5, "/bevakningar")["text"])
+        press(6, f"watch:fynd:{watch_id}")
+        self.assertIn("🎯 bara bra fynd", say(7, "/bevakningar")["text"])
+        self.assertIn("alla nya annonser som kostar högst 150 kr", say(8, "/bevaka Nudie allt max 150")["text"])
+        self.assertEqual(len(self.store.watches(7)), 1)                        # byter ut den gamla
+        self.assertEqual(list(self.store.watch_max_prices(7).values()), [150])
+
+
 class SpareTimeTests(unittest.TestCase):
     def test_hot_searches_run_again_until_the_spare_time_is_used(self):
         store = vb.Store(":memory:")

@@ -417,6 +417,9 @@ kopieras har en egen varning. Redan sålda annonser skickas inte alls. Tryck på
   när de ligger minst 40 % under vad märket brukar kosta på Vinted just nu.
   Skorna bevakas per modell: `/bevaka Nike Shox` ger gruppens fynd, medan
   `/bevaka Nike Dunk` söker boten efter själv.
+- `/bevaka Nudie allt max 200` – **alla** nya annonser upp till priset, även för märken i
+  gruppen, i stället för bara det boten bedömer som bra fynd. Man kan också trycka
+  *📦 Allt under maxpriset* eller *🎯 Bara bra fynd* under bevakningen, eller i `/bevakningar`.
 - `/bevakningar` visar dina bevakningar, `/sluta 2` tar bort nummer 2 och
   `/sluta alla` tar bort alla.
 

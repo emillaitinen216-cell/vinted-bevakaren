@@ -1959,6 +1959,9 @@ class Store:
         if "max_price" not in {row[1] for row in self.db.execute("PRAGMA table_info(watches)")}:
             self.db.execute("ALTER TABLE watches ADD COLUMN max_price REAL")  # /bevaka … max 800
             self.db.commit()
+        if "mode" not in {row[1] for row in self.db.execute("PRAGMA table_info(watches)")}:
+            self.db.execute("ALTER TABLE watches ADD COLUMN mode TEXT")  # 'allt' eller 'fynd', se watch_wants_all
+            self.db.commit()
         if "sold_after" not in {row[1] for row in self.db.execute("PRAGMA table_info(sent)")}:
             self.db.execute("ALTER TABLE sent ADD COLUMN sold_after INTEGER")  # sekunder från fynd till såld
             # Förr kollades fynden efter 1, 6 och 24 timmar – samma antal gjorda kollar i det nya schemat,
@@ -2330,11 +2333,27 @@ class Store:
 
     MAX_WATCHES = 10  # per person
 
-    def add_watch(self, user_id: int, query: str, sizes: list[str], max_price: float | None = None) -> None:
-        self.db.execute("INSERT INTO watches (user_id, query, sizes, created, max_price) VALUES (?, ?, ?, ?, ?)",
-                        (user_id, query, ",".join(sizes), int(time.time()), max_price))
+    def add_watch(self, user_id: int, query: str, sizes: list[str], max_price: float | None = None,
+                  mode: str | None = None) -> int:
+        """Sparar en bevakning (en likadan med annat maxpris eller läge byts ut). Returnerar dess id."""
+        same = [i for i, _, q, z in self.watches(user_id) if words(q) == words(query) and sorted(z) == sorted(sizes)]
+        self.db.executemany("DELETE FROM watches WHERE id = ?", [(i,) for i in same])
+        cur = self.db.execute("INSERT INTO watches (user_id, query, sizes, created, max_price, mode) VALUES (?, ?, ?, ?, ?, ?)",
+                              (user_id, query, ",".join(sizes), int(time.time()), max_price, mode))
         self.db.execute("UPDATE watches SET active = 1 WHERE user_id = ?", (user_id,))  # boten får skriva igen
         self.db.commit()
+        return cur.lastrowid
+
+    def watch_modes(self) -> dict[int, str]:
+        """Bevakning -> 'allt' eller 'fynd', för dem där personen har valt."""
+        return dict(self.db.execute("SELECT id, mode FROM watches WHERE mode IS NOT NULL").fetchall())
+
+    def set_watch_mode(self, user_id: int, watch_id: int, mode: str) -> bool:
+        """Bara personens egen bevakning. "allt" kräver ett maxpris."""
+        cur = self.db.execute("UPDATE watches SET mode = ? WHERE id = ? AND user_id = ? AND max_price IS NOT NULL",
+                              (mode, watch_id, user_id))
+        self.db.commit()
+        return cur.rowcount > 0
 
     def watches(self, user_id: int | None = None) -> list[tuple]:
         """(id, person, sökord, storlekar) – en persons bevakningar, eller alla aktiva."""
@@ -2746,6 +2765,27 @@ def split_max_price(arg: str) -> tuple[str, float | None]:
     return arg[:m.start()].strip(), float(m.group(1))
 
 
+_WATCH_ALL = re.compile(r"(?:^|\s)(?:allt|alla annonser|alla)(?=\s|$)", re.I)
+
+
+def split_watch_all(arg: str) -> tuple[str, bool]:
+    """"Nudie allt max 200" -> ("Nudie max 200", True): personen vill ha alla annonser, inte bara bra fynd."""
+    found = _WATCH_ALL.search(arg)
+    return (_WATCH_ALL.sub(" ", arg, count=1).strip(), True) if found else (arg, False)
+
+
+def watch_wants_all(mode: str | None, max_price: float | None, covered: bool) -> bool:
+    """Alla annonser upp till maxpriset, eller bara dem som boten bedömer som fynd? Har personen inte valt: märken i
+    gruppen ger bara fynden, och märken som boten söker efter själv ger allt upp till maxpriset."""
+    return bool(max_price) and (mode == "allt" or (mode is None and not covered))
+
+
+def watch_mode_buttons(watch_id: int, number: int | None = None) -> list[dict]:
+    before = f"{number}. " if number else ""
+    return [{"text": f"{before}📦 Allt under maxpriset", "callback_data": f"watch:allt:{watch_id}"},
+            {"text": f"{before}🎯 Bara bra fynd", "callback_data": f"watch:fynd:{watch_id}"}]
+
+
 def watch_matches(query: str, sizes: list[str], item: Item) -> bool:
     """Alla sökorden finns i märket eller titeln, och (om storlek angetts) storleken stämmer."""
     found = set(words(f"{item.brand} {item.title}"))
@@ -2779,6 +2819,7 @@ def watch_help(username: str = "") -> Message:
         "/bevaka Stone Island L – bara storlek L (flera: M/L)",
         "/bevaka dunjacka – ord i titeln går också",
         "/bevaka Colmar L max 800 – vilket märke som helst, med maxpris",
+        "/bevaka Nudie allt max 200 – ALLA annonser upp till priset, inte bara det jag bedömer som bra fynd",
         "Märken som inte finns i gruppen söker jag efter själv och skickar bara till dig.",
         "/bevakningar – visa dina bevakningar",
         "/sluta 2 – ta bort nummer 2 (eller /sluta alla)",
@@ -2876,7 +2917,9 @@ def resell_text() -> str:
         "<code>/bevaka Moncler L</code> – ett märke i din storlek (flera: <code>M/L</code>)",
         "<code>/bevaka Carhartt max 600</code> – vilket märke eller plagg som helst, upp till ett maxpris",
         "<code>/bevaka Nike Dunk</code> – utan maxpris får du annonser som ligger klart under vanligt pris",
-        "<code>/bevakningar</code> – dina bevakningar · <code>/sluta 2</code> – ta bort nr 2",
+        "<code>/bevaka Nudie allt max 200</code> – <b>alla</b> annonser upp till priset, inte bara bra fynd",
+        "<code>/bevakningar</code> – dina bevakningar, och byt mellan 📦 allt och 🎯 bara bra fynd · "
+        "<code>/sluta 2</code> – ta bort nr 2",
         "Fynden kommer bara till dig, aldrig i gruppen. Du kan ha 10 bevakningar.",
         "",
         "<b>🛒 Köp rätt</b>",
@@ -3104,6 +3147,7 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
         "<code>/bevaka Moncler L</code> – få Moncler i storlek L privat (flera: M/L, bara märke går också)",
         "<code>/bevaka Carhartt max 600</code> – vilket märke som helst: finns det inte i gruppen söker boten "
         "efter det själv och skickar bara till dig (utan maxpris: annonser klart under vanligt pris)",
+        "<code>/bevaka Nudie allt max 200</code> – alla annonser upp till priset, inte bara bra fynd",
         "<code>/bevakningar</code> – visa dina bevakningar · <code>/sluta 2</code> – ta bort nr 2 (eller "
         "<code>/sluta alla</code>)",
         "<code>/följ</code> + länk – följ en annons: du får besked när priset sänks eller när den blir såld",
@@ -3461,6 +3505,9 @@ class LegitListener:
                 return
             if data.startswith("dpay:"):  # ✅ Godkänn / ❌ Neka under en betalning från Discord
                 self.discord_pay_decision(query, data, store)
+                return
+            if data.startswith("watch:"):  # 📦 Allt / 🎯 Bara bra fynd under en egen bevakning
+                self.watch_mode(query, data, store)
                 return
             if chat in allowed and chat.startswith("-"):
                 store.remember_member(chat, query.get("from"))
@@ -4457,13 +4504,20 @@ class LegitListener:
         if private and store.watches_paused(user_id) and self.is_member(store, user_id):
             store.resume_watches(user_id)  # skriver till boten igen – då får den skriva tillbaka
         if command == "/bevakningar":
-            maxes = store.watch_max_prices(user_id)
-            lines = [f"{n}. {watch_label(q, z, maxes.get(i))}" + ("" if covered_by_group(q, self.searches) else " (privat sökning)")
-                     for n, (i, _, q, z) in enumerate(mine, 1)] or ["Du har inga bevakningar än."]
+            maxes, modes = store.watch_max_prices(user_id), store.watch_modes()
+            lines, buttons = [], []
+            for n, (i, _, q, z) in enumerate(mine, 1):
+                covered = covered_by_group(q, self.searches)
+                line = f"{n}. {watch_label(q, z, maxes.get(i))}" + ("" if covered else " (privat sökning)")
+                if maxes.get(i):
+                    line += " – 📦 allt" if watch_wants_all(modes.get(i), maxes[i], covered) else " – 🎯 bara bra fynd"
+                    buttons.append(watch_mode_buttons(i, n))
+                lines.append(line)
+            lines = lines or ["Du har inga bevakningar än."]
             if store.watches_paused(user_id):
                 lines.append("⏸ Pausade – skriv till mig privat för att få fynden igen.")
             self.reply(chat, reply_to, Message("🔔 Dina bevakningar", lines + ["", "Ta bort: /sluta 2 eller /sluta alla"],
-                                               "", buttons=[]), thread)
+                                               "", buttons=buttons if private else []), thread)
             return
         if command == "/sluta":
             if fold(arg.strip()) in ("alla", "all"):
@@ -4475,24 +4529,41 @@ class LegitListener:
                 "Skriv /sluta och numret från /bevakningar, t.ex. /sluta 2 (eller /sluta alla)."
             self.reply(chat, reply_to, Message("🔔 Bevakningar", [text], "", buttons=[]), thread)
             return
+        arg, everything = split_watch_all(arg)
         arg, max_price = split_max_price(arg)
         parsed = parse_watch(arg)
         if not parsed:
             self.reply(chat, reply_to, watch_help(self.username), thread)
             return
-        if len(mine) >= store.MAX_WATCHES:
+        if everything and not max_price:
+            self.reply(chat, reply_to, Message("🔔 Bevakningar", [
+                "Skriv också ett maxpris när du vill ha alla annonser, annars blir det för många.",
+                f"T.ex. /bevaka {watch_label(parsed[0], [])} allt max 200"], "", buttons=[]), thread)
+            return
+        if len([w for w in mine if (words(w[2]), sorted(w[3])) != (words(parsed[0]), sorted(parsed[1]))]) >= store.MAX_WATCHES:
             self.reply(chat, reply_to, Message("🔔 Bevakningar", [
                 f"Du har redan {store.MAX_WATCHES} bevakningar – ta bort en med /sluta först."], "", buttons=[]), thread)
             return
         query, sizes = parsed
         label = watch_label(query, sizes, max_price)
-        how = ("du får gruppens fynd här, privat, direkt när de kommer." if covered_by_group(query, self.searches) else
-               "märket finns inte i gruppen, så jag söker efter det själv och skickar annonser hit – bara till dig – "
-               + ("som kostar högst så mycket." if max_price else "som ligger klart under vanligt pris."))
-        confirm = Message("🔔 Bevakning sparad", [f"{label}: {how}",
-                                                  "Visa alla: /bevakningar · Ta bort: /sluta"], "", buttons=[])
+        covered, mode = covered_by_group(query, self.searches), "allt" if everything else None
+        if watch_wants_all(mode, max_price, covered):
+            how = f"du får alla nya annonser som kostar högst {money(max_price)} kr, privat här."
+        elif covered:
+            how = ("du får gruppens fynd här, privat, direkt när de kommer"
+                   + (f" – de som kostar högst {money(max_price)} kr." if max_price else "."))
+        else:
+            how = ("märket finns inte i gruppen, så jag söker efter det själv och skickar annonser hit – bara till dig – "
+                   "som ligger klart under vanligt pris.")
+        lines = [f"{label}: {how}"]
+        if max_price:
+            lines += ["", "Välj vad du vill ha:", "📦 Allt = varje ny annons upp till maxpriset",
+                      "🎯 Bara bra fynd = det jag bedömer ligger klart under vanligt pris"]
+        confirm = Message("🔔 Bevakning sparad", lines + ["", "Visa alla: /bevakningar · Ta bort: /sluta"], "", buttons=[])
         if private:
-            store.add_watch(user_id, query, sizes, max_price)
+            watch_id = store.add_watch(user_id, query, sizes, max_price, mode)
+            if max_price:
+                confirm.buttons = [[b] for b in watch_mode_buttons(watch_id)]
             self.reply(chat, reply_to, confirm, thread)
             return
         # I gruppen: se först till att boten får skriva privat till personen.
@@ -4503,10 +4574,26 @@ class LegitListener:
                 "till dig privat – skriv sedan /bevaka igen."], "",
                 buttons=[[{"text": "Starta boten", "url": start}]] if start else []), thread)
             return
-        store.add_watch(user_id, query, sizes, max_price)
+        store.add_watch(user_id, query, sizes, max_price, mode)
         name = str(user.get("first_name") or "")[:20]
         self.reply(chat, reply_to, Message("🔔 Bevakning sparad", [
             f"Klart{', ' + name if name else ''}! Du får {label} privat."], "", buttons=[]), thread)
+
+    def watch_mode(self, query: dict, data: str, store: "Store") -> None:
+        """📦 Allt / 🎯 Bara bra fynd under en egen bevakning."""
+        user_id = (query.get("from") or {}).get("id")
+        m = re.fullmatch(r"watch:(allt|fynd):(\d+)", data)
+        if not m or not store.set_watch_mode(user_id, int(m.group(2)), m.group(1)):
+            self.answer(query, "Bevakningen finns inte längre – skriv /bevakningar.")
+            return
+        (_, _, q, sizes), = [w for w in store.watches(user_id) if w[0] == int(m.group(2))]
+        max_price = store.watch_max_prices(user_id)[int(m.group(2))]
+        everything = m.group(1) == "allt"
+        self.answer(query, "📦 Allt" if everything else "🎯 Bara bra fynd")
+        self.reply(str(user_id), None, Message("📦 Du får allt" if everything else "🎯 Du får bara bra fynd", [
+            f"{watch_label(q, sizes, max_price)}: "
+            + (f"varje ny annons som kostar högst {money(max_price)} kr. Det kan bli många." if everything else
+               "bara det jag bedömer ligger klart under vanligt pris.")], "", buttons=[]))
 
     def claim(self, query: dict, msg: dict, chat: str, store: "Store") -> None:
         """"🙋 Jag tar den": första som trycker får fyndet, samma person kan släppa det igen."""
@@ -5536,9 +5623,20 @@ class Bot:
         if not tg or not self.store:
             return 0
         matches: dict[int, list[str]] = {}
-        for _, user_id, query, sizes in self.store.watches():
-            if watch_matches(query, sizes, deal.item) and str(user_id) != str(tg.chat_id):  # ägaren får det redan
-                matches.setdefault(user_id, []).append(watch_label(query, sizes))
+        maxes, modes, private_names = self.store.watch_max_prices(), self.store.watch_modes(), set()
+        for watch_id, user_id, query, sizes in self.store.watches():
+            max_price = maxes.get(watch_id)
+            if not watch_matches(query, sizes, deal.item) or str(user_id) == str(tg.chat_id) \
+                    or (max_price and deal.item.price > max_price):
+                continue  # fel plagg, för dyrt, eller ägaren som får det redan
+            if watch_wants_all(modes.get(watch_id), max_price, covered_by_group(query, self.searches)):
+                name = f"privat:{' '.join(words(query))}"  # får allt genom den privata sökningen – inte samma två gånger
+                if self.store.seen_price(deal.item.id, name) is not None and not deal.price_drop_from:
+                    continue
+                private_names.add(name)
+            matches.setdefault(user_id, []).append(watch_label(query, sizes, max_price))
+        for name in private_names:
+            self.store.mark_seen(deal.item.id, deal.item.price, name)
         sent = 0
         for user_id, labels in matches.items():
             try:
@@ -6729,17 +6827,29 @@ class Bot:
     PRIVATE_EVERY = 540    # varje privat bevakning söks ungefär var 10:e minut
     PRIVATE_DEAL = 0.6     # utan maxpris: högst 60 % av vad sökordet brukar kosta just nu
 
+    PRIVATE_BURST = 15     # så många annonser per person och gång, sedan en länk till resten
+
+    def more_on_vinted(self, tg: "TelegramNotifier", user_id: int, query: str, limit: float) -> None:
+        url = f"https://www.{self.cfg['domain']}/catalog?" + urllib.parse.urlencode(
+            {"search_text": query, "price_to": f"{limit:g}", "currency": self.cfg["currency"], "order": "newest_first"})
+        try:
+            tg.send_private(str(user_id), Message(f"🔔 Fler nya {query}", [
+                f"Det kom fler än {self.PRIVATE_BURST} annonser på en gång. Resten ser du på Vinted."], url))
+        except Exception as e:
+            log.warning("Kunde inte skicka en privat bevakning (%s)", type(e).__name__)
+
     def check_private_watches(self, max_queries: int = 4, deadline: float | None = None) -> int:
         """/bevaka för märken som gruppen inte bevakar: boten söker själv och skickar bra annonser privat.
         Inget av det postas i gruppen."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
         if self.dry_run or not self.store or not tg or not hasattr(self.client, "fetch"):
             return 0
-        maxes = self.store.watch_max_prices()
+        maxes, modes = self.store.watch_max_prices(), self.store.watch_modes()
         groups: dict[str, list[tuple]] = {}
         for watch_id, user_id, query, sizes in self.store.watches():
-            if not covered_by_group(query, self.searches):
-                groups.setdefault(" ".join(words(query)), []).append((watch_id, user_id, query, sizes, maxes.get(watch_id)))
+            covered, mode = covered_by_group(query, self.searches), modes.get(watch_id)
+            if not covered or watch_wants_all(mode, maxes.get(watch_id), covered):  # märken i gruppen: bara för "allt"
+                groups.setdefault(" ".join(words(query)), []).append((user_id, query, sizes, maxes.get(watch_id), mode))
         now = time.time()
         due = sorted((float(self.store.get_setting(f"pw:last:{k}") or 0), k) for k in groups)
         due = [k for last, k in due if now - last >= self.PRIVATE_EVERY][:max_queries]
@@ -6751,14 +6861,21 @@ class Bot:
             if i or self.searches:
                 self._pause()
             name = f"privat:{key}"
-            search = build_search({"name": name, "query": groups[key][0][2], "catalog": catalogs, "resale": 1,
+            search = build_search({"name": name, "query": groups[key][0][1], "catalog": catalogs, "resale": 1,
                                    "max_price": 1_000_000, "min_profit": 0}, self.cfg)
+            first = not self.store.is_initialized(name)
             try:
                 items = self.client.fetch(search, 1, price_cap=False)
+                for page in range(2, 4):  # är allt på sidan nytt kan fler ha kommit – bläddra vidare
+                    if first or not items or any(self.store.seen_price(it.id, name) is not None for it in items):
+                        break
+                    self._pause()
+                    items += self.client.fetch(search, page, price_cap=False)
             except Blocked:
                 raise
             except FetchError:
                 continue
+            items = list({it.id: it for it in items}.values())
             self.store.set_setting(f"pw:last:{key}", str(int(now)))
             wanted = words(key)
             items = [it for it in items if all(w in set(words(f"{it.brand} {it.title}")) for w in wanted)]
@@ -6766,30 +6883,46 @@ class Bot:
             if len(prices) >= 8:
                 self.store.set_setting(f"pw:median:{key}", str(prices[(len(prices) - 1) // 2]))
             median = float(self.store.get_setting(f"pw:median:{key}") or 0) or None
-            first = not self.store.is_initialized(name)
+            many: dict[int, int] = {}  # person -> skickade den här gången
             for it in items:
-                if self.store.seen_price(it.id, name) is not None:
+                prev = self.store.seen_price(it.id, name)
+                if prev is not None and it.price >= prev - 0.5:
+                    self.store.touch(name, [it.id])
                     continue
                 self.store.mark_seen(it.id, it.price, name)
                 if first:
                     continue  # första gången: bara spara det som redan finns
-                for watch_id, user_id, query, sizes, max_price in groups[key]:
+                for user_id, query, sizes, max_price, mode in groups[key]:
                     if not tg.is_member(user_id):
                         self.store.pause_watches(user_id)  # har lämnat gruppen – bara för medlemmar
                         continue
-                    limit = max_price or (median * self.PRIVATE_DEAL if median else None)
-                    if not limit:
-                        continue
-                    check = build_search({"name": name, "query": query, "catalog": catalogs, "resale": max(limit, median or 0) + 1,
-                                          "max_price": limit, "min_profit": -1e9, "min_roi_percent": -1e9,
-                                          "sizes": sizes}, self.cfg)
-                    deal, _ = evaluate(it, check, self.cfg)
-                    if not deal:
+                    good = median * self.PRIVATE_DEAL if median else None  # klart under vanligt pris
+                    if mode == "fynd":
+                        limit = min(max_price, good) if max_price and good else good
+                    else:
+                        limit = max_price or good
+                    if not limit or it.price > limit or (prev is not None and prev <= limit):
+                        continue  # för dyrt, eller redan skickad före prissänkningen
+                    if mode == "allt":  # precis allt: bara orden, storleken och priset avgör
+                        if not watch_matches(query, sizes, it):
+                            continue
+                    else:
+                        check = build_search({"name": name, "query": query, "catalog": catalogs,
+                                              "resale": max(limit, median or 0) + 1, "max_price": limit, "min_profit": -1e9,
+                                              "min_roi_percent": -1e9, "sizes": sizes}, self.cfg)
+                        if not evaluate(it, check, self.cfg)[0]:
+                            continue
+                    many[user_id] = many.get(user_id, 0) + 1
+                    if many[user_id] > self.PRIVATE_BURST:
+                        if many[user_id] == self.PRIVATE_BURST + 1:
+                            self.more_on_vinted(tg, user_id, query, limit)
                         continue
                     lines = [it.title, f"📏 {it.size or '–'} · {it.condition or 'okänt skick'}"]
-                    if median:
+                    if prev is not None:
+                        lines.append(f"📉 Prissänkt från {money(prev)} kr")
+                    if median and it.price < median:
                         lines.append(f"📊 \"{query}\" kostar runt {money(median)} kr på Vinted just nu "
-                                     f"({max(0, round((1 - it.price / median) * 100))} % under)")
+                                     f"({round((1 - it.price / median) * 100)} % under)")
                     lines.append(f"🔔 Din privata bevakning: {watch_label(query, sizes, max_price)}")
                     msg = Message(f"🔔 {it.brand or query} – {money(it.price)} kr", lines, it.url, it.photo)
                     try:

@@ -133,6 +133,7 @@ GUIDE = [
         "## Dina egna verktyg i Telegram",
         "`/bevaka Moncler L` – ditt märke och din storlek, privat med ljud",
         "`/bevaka Carhartt max 600` – vilket märke som helst, boten söker själv",
+        "`/bevaka Nudie allt max 200` – alla annonser upp till ett pris, inte bara bra fynd",
         "`/följ` + länk – besked när priset sänks eller annonsen säljs",
         "`/legit` + länk – riskbedömning av vilken annons som helst",
         "`/pris Moncler Maya` – vad plagget kostar just nu",
