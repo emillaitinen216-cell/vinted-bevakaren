@@ -4891,8 +4891,9 @@ class DiscordSetupTests(unittest.TestCase):
             if path == "/users/@me/guilds":
                 return [{"id": "9"}]
             if path.endswith("/pins"):
-                return [{"id": "5", "author": {"bot": True},
-                         "reactions": [{"emoji": {"name": e}, "count": n} for e, n in counts.items()]}]
+                return [{"id": "5", "author": {"bot": True}}]                    # Discord skickar inte med reaktionerna här
+            if path == "/channels/60/messages/5":
+                return {"id": "5", "reactions": [{"emoji": {"name": e}, "count": n} for e, n in counts.items() if n]}
             if path.endswith("/roles"):
                 return [{"id": str(i), "name": n} for i, n in enumerate(vb.REACTION_ROLES.values())]
             if "/reactions/" in path:
@@ -4908,6 +4909,12 @@ class DiscordSetupTests(unittest.TestCase):
         counts["👖"] = 2
         lis.sync_reaction_roles(store)
         self.assertEqual(reads, ["👖"])
+        reads.clear()
+        counts.update({"🌱": 0, "👖": 0})                                          # alla tog bort sina reaktioner
+        lis.sync_reaction_roles(store)
+        self.assertEqual(sorted(reads), sorted(["🌱", "👖"]))
+        lis.sync_reaction_roles(store)
+        self.assertEqual(len(reads), 2)
 
     def test_prize_text(self):
         self.assertEqual(vb.prize_text({"giveaway_days": 30}), "1 månads VIP-medlemskap")

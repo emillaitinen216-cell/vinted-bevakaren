@@ -5277,9 +5277,12 @@ class DiscordListener:
         role_ids = {r.get("name"): str(r["id"]) for r in self.api(self.token, "GET", f"/guilds/{guild}/roles") or []}
         changes = 0
         # Inlägget visar hur många som tryckt på varje emoji. Läs bara vilka det är när antalet ändrats (och alla en
-        # gång i halvtimmen) – annars säger Discord ifrån för att anropen är för många.
-        counts = {str((r.get("emoji") or {}).get("name")): int(r.get("count") or 0) for r in message.get("reactions") or []}
-        everything = not counts or time.monotonic() >= self.next_roles
+        # gång i halvtimmen) – annars säger Discord ifrån för att anropen är för många. Reaktionerna följer inte med
+        # i listan över fästa inlägg, så inlägget måste hämtas för sig.
+        full = self.api(self.token, "GET", f"/channels/{channel}/messages/{message['id']}")
+        known = isinstance(full, dict) and bool(full.get("id"))
+        counts = {str((r.get("emoji") or {}).get("name")): int(r.get("count") or 0) for r in (full.get("reactions") or [] if known else [])}
+        everything = not known or time.monotonic() >= self.next_roles
         if everything:
             self.next_roles = time.monotonic() + self.ROLES_CHECK
         for emoji, name in REACTION_ROLES.items():
