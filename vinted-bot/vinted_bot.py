@@ -109,9 +109,8 @@ DEFAULTS: dict = {
     "stats_topic": "📊 Statistik",
     "price_topic": "💰 Prischeck",
     "resell_topic": "📈 Resell Guide",
-    "bargains": True,                   # 🛍️ plagg klart under vanligt pris, men för liten vinst för att sälja vidare: i flikarna, utan ljud
-    "bargain_share": 0.6,               # ... högst så stor andel av vad plagget brukar säljas för (0.6 = minst 40 % under)
-    "bargain_per_run": 8,               # högst så många per körning
+    "bargain_share": 0.6,               # privata bevakningar med maxpris får även plagg med liten vinst, om de kostar högst så stor
+                                        # andel av vad de brukar säljas för (0.6 = minst 40 % under); kommer aldrig i gruppen
     "wins_topic": "🏆 Vinster",             # öppen flik där medlemmarna visar sina vinster (/sald hamnar också här)      # låst flik: bevaka vilka plagg som helst + hur man resellar bäst         # flik där man skriver ett plagg och får vad det kostar på Vinted
     "remove_unwatched_deals": True,     # ta bort inlägg med märken som tagits bort ur config.yaml
     "owner_alarms": True,               # privat larm till ägaren när boten stått still, spärras eller inte hittar fynd
@@ -726,17 +725,16 @@ def money(value: float) -> str:
     return f"{value:,.0f}".replace(",", " ")
 
 
-def bargain_message(deal: Deal, topic: str | None) -> Message:
-    """Ett billigt plagg för eget bruk: hur mycket under vanligt pris, ingen vinstkalkyl."""
+def bargain_message(deal: Deal) -> Message:
+    """Ett billigt plagg till en privat bevakning: hur mycket under vanligt pris, ingen vinstkalkyl."""
     it = deal.item
     under = max(0, round((1 - it.price / deal.resale) * 100))
     lines = [it.title, f"💰 {money(it.price)} kr · brukar säljas för ≈ {money(deal.resale)} kr",
-             f"📏 {it.size or '–'} · {it.condition or 'okänt skick'}",
-             "👕 Till dig själv – för liten vinst för att sälja vidare"]
+             f"📏 {it.size or '–'} · {it.condition or 'okänt skick'}"]
     if deal.suspicious:
         lines.append("⚠️ Misstänkt lågt pris – märket kopieras ofta, kolla äktheten (🔍 Legitcheck)")
-    return Message(f"🛍️ {it.brand or 'Plagg'} – {money(it.price)} kr ({under} % under vanligt pris)", lines, it.url,
-                   it.photo, topic=topic, silent=True, topic_only=True)
+    return Message(f"🏷️ {it.brand or 'Plagg'} – {money(it.price)} kr ({under} % under vanligt pris)", lines, it.url,
+                   it.photo)
 
 
 def deal_message(deal: Deal, cfg: dict) -> Message:
@@ -3454,8 +3452,6 @@ def guide_text(searches: list[Search], cfg: dict) -> str:
         "",
         "<b>Så läser du ett fynd</b>",
         "🔥 <b>Moncler – 900 kr (≈ +1 100 kr)</b>\nPriset, och uppskattad vinst efter köparskydd och frakt",
-        *(["🛍️ <b>Nudie – 150 kr (60 % under vanligt pris)</b>\nBilligt att köpa till dig själv, men för liten vinst för att sälja vidare. Utan ljud"]
-          if cfg.get("bargains") else []),
         "🟢🟡🔴 Kopierisk · ⚠️ Misstänkt lågt pris",
         "⚡ Säljs snabbt · 📉 Prissänkt · ❌ Redan såld",
         "",
@@ -6369,7 +6365,7 @@ class Bot:
                     log.warning("Telegram: kunde inte lägga fyndet i märkesfliken (%s)", type(e).__name__)
 
     def notify_watchers(self, deal: Deal, msg: Message, bargain: bool = False) -> int:
-        """Skickar fyndet privat till dem som bevakar märket/storleken (/bevaka). bargain: ett plagg för eget bruk (🛍️) –
+        """Skickar fyndet privat till dem som bevakar märket/storleken (/bevaka). bargain: ett billigt plagg med liten vinst –
         bara till bevakningar med maxpris (de är många, och den som inte satt något pris väntar sig fynd med vinst)."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
         if not tg or not self.store:
@@ -6460,7 +6456,6 @@ class Bot:
         self.apply_tuning()
         self.apply_market()
         self._pauses_left = self.block_pauses
-        self._bargains_sent = 0
         for notifier in self.notifiers:
             if isinstance(notifier, TelegramNotifier):
                 notifier.new_run()
@@ -6741,9 +6736,9 @@ class Bot:
         return {str(topic): menu_links(name, *actions) for topic, actions in rows.items() if topic and name}
 
     def maybe_bargain(self, item: Item, search: Search) -> bool:
-        """Plagg klart under vanligt pris som inte räcker för att sälja vidare: till plaggets och märkets flik som
-        vanliga fynd, men märkt 🛍️, utan ljud och utanför statistiken."""
-        if not self.cfg.get("bargains") or self.dry_run or not self.store:
+        """Plagg klart under vanligt pris som inte räcker för att sälja vidare: bara privat till dem som bevakar märket
+        med ett maxpris, aldrig i gruppen."""
+        if self.dry_run or not self.store:
             return False
         relaxed = replace(search, min_profit=-1e9, min_roi_percent=-1e9)
         deal, _ = evaluate(item, relaxed, self.cfg)  # samma märke, storlek, ord och skick som vanligt – utan vinstkravet
@@ -6751,29 +6746,11 @@ class Bot:
             return False
         if self.store.db.execute("SELECT 1 FROM bargains WHERE item_id = ?", (item.id,)).fetchone():
             return False
-        full = getattr(self, "_bargains_sent", 0) >= int(self.cfg.get("bargain_per_run") or 8)
-        topic, brand = topic_for(search.tags, self.cfg), self.brand_of(deal)
-        msg = bargain_message(deal, topic or brand)
-        # Den som bevakar märket med ett maxpris får det också privat – även när flikarna redan fått så många som de ska det här varvet.
-        told = self.notify_watchers(deal, msg, bargain=True)
-        if full and not told:
+        if not self.notify_watchers(deal, bargain_message(deal), bargain=True):
             return False
         self.store.db.execute("INSERT OR IGNORE INTO bargains VALUES (?, ?)", (item.id, int(time.time())))
         self.store.db.commit()
-        if full:
-            return False
-        sent = False
-        for notifier in self.notifiers:
-            if isinstance(notifier, TelegramNotifier):
-                try:
-                    notifier._deliver(msg)
-                    sent = True
-                except Exception as e:
-                    log.warning("Telegram: kunde inte skicka ett plagg för eget bruk (%s)", type(e).__name__)
-        if sent and topic and brand and brand != topic:
-            self.send_brand_copy(msg, brand)
-        self._bargains_sent = getattr(self, "_bargains_sent", 0) + 1
-        return sent
+        return True
 
     def stats_page(self, now: datetime | None = None) -> str:
         """Statistikfliken räknas om en gång per dag (så att inlägget bara redigeras då)."""

@@ -161,7 +161,6 @@ def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0) -
                  fields=[("⭐ Dagens bästa", "Dygnets fem bästa kl. 20, veckorapport på söndagar", True),
                          ("💰 Prischeck", "Skriv ett plagg och få vad det kostar", True),
                          ("📊 Statistik", "Vilka märken som säljs snabbast", True),
-                         ("🛍️ Till dig själv", "Plagg klart under vanligt pris, märkta 🛍️ i flikarna", True),
                          ("📈 Resell Guide", "Köpa rätt, fota och sälja snabbt", True),
                          ("🏆 Vinster", "Medlemmarnas vinster och topplistan", True)]),
             card("🤖 Boten gör jobbet åt dig",

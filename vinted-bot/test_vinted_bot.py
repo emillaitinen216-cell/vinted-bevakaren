@@ -2094,27 +2094,21 @@ class GroupFeatureTests(unittest.TestCase):
         tg.prepare_topics(names)
         self.assertEqual([p["name"] for p in api.made("createForumTopic")], names)   # alla, i ordning, på tre varv
 
-    def test_cheap_items_for_own_use_go_to_the_ordinary_tabs(self):
+    def test_cheap_items_with_little_profit_never_reach_the_group(self):
         api = FakeBotApi()
         cfg = make_cfg(quiet_hours=False, topics={"Jeans": ["Jeans"]}, min_roi_percent=25, brand_topics=True)
-        self.store.set_setting("topic:-1001234567890:🛍️ Eget bruk", "77")
+        self.store.set_setting(f"topic:{self.GROUP}:🛍️ Eget bruk", "77")
         search = make_search(cfg, tags=["Jeans"], brands={"Nudie": 400}, min_profit=250, max_price=300)
         bot = vb.Bot(cfg, [search], FakeClient(), self.store, [self.notifier(api)])
-        bot._bargains_sent = 0
         cheap = item(id=50, price=200, total=218)                  # 50 % under 400 kr, men bara ~133 kr vinst
-        dear = item(id=51, price=300, total=323)                   # 25 % under – inte tillräckligt billigt
-        for it in (cheap, dear, cheap):
-            deal, why = vb.evaluate(it, search, cfg)
-            self.assertIsNone(deal)
-            bot.maybe_bargain(it, search)
-        sent = api.made("sendMessage")                             # en gång, bara det billiga: plaggets och märkets flik
-        self.assertEqual(len(sent), 2)
-        for payload in sent:
-            self.assertIn("🛍️ Nudie Jeans – 200 kr (50 % under vanligt pris)", payload["text"])
-            self.assertTrue(payload["disable_notification"])
-        self.assertEqual([p["name"] for p in api.made("createForumTopic")], ["Jeans", "Nudie Jeans"])
-        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM deals").fetchone()[0], 0)      # räknas inte som fynd
-        self.assertNotIn("🛍️ Eget bruk", bot.topic_names())
+        self.assertIsNone(vb.evaluate(cheap, search, cfg)[0])
+        self.assertFalse(bot.maybe_bargain(cheap, search))
+        self.assertEqual(api.made("sendMessage") + api.made("sendPhoto"), [])
+        bot.run_cycle()                                            # fliken tas bort, en gång, och kommer inte tillbaka
+        bot.run_cycle()
+        self.assertEqual([p["message_thread_id"] for p in api.made("deleteForumTopic")], [77])
+        self.assertNotIn("🛍️ Eget bruk", [p["name"] for p in api.made("createForumTopic")])
+        self.assertNotIn("Eget bruk", json.dumps(bot.info_pages(), ensure_ascii=False))
 
     def test_no_brand_copy_without_topics(self):
         api = FakeBotApi(forum=False)
@@ -3611,11 +3605,10 @@ class WatchEverythingTests(unittest.TestCase):
         self.assertIn("📉 Prissänkt från 201 kr", self.sent[0].get("caption") or self.sent[0].get("text"))
 
     def test_bargains_also_reach_watches_with_a_max_price(self):
-        """Ett plagg för eget bruk (🛍️) ska också komma i bevakningen (Superdry kom i fliken men inte till den som bevakade)."""
+        """Ett billigt plagg med liten vinst ska komma i bevakningen, men inte i gruppen."""
         self.store.add_watch(7, "Nudie", [], 200)                             # inget val gjort: 🎯 bara bra fynd
         self.store.add_watch(8, "Nudie", [])                                  # utan maxpris: bara gruppens fynd
-        self.search.min_profit = 5000                                          # ingen vinst räcker – bara Eget bruk
-        self.bot.cfg["bargains"] = True
+        self.search.min_profit = 5000                                          # ingen vinst räcker
         cheap = [self.nudie(i, p) for i, p in ((1, 100), (2, 201), (3, 90))]
         self.bot.maybe_bargain(cheap[0], self.search)
         private = lambda: [(p["chat_id"], (p.get("caption") or p.get("text")).split("\n")[2]) for p in self.sent  # noqa: E731
@@ -3623,7 +3616,6 @@ class WatchEverythingTests(unittest.TestCase):
         self.assertEqual(private(), [("7", "Nudie 1")])
         self.bot.maybe_bargain(cheap[0], self.search)                          # samma annons i en sökning till
         self.assertEqual(len(private()), 1)
-        self.bot._bargains_sent = 99                                           # fliken är full det här varvet
         self.bot.maybe_bargain(cheap[1], self.search)                          # för dyr för bevakningen
         self.bot.maybe_bargain(cheap[2], self.search)
         self.assertEqual(private(), [("7", "Nudie 1"), ("7", "Nudie 3")])
