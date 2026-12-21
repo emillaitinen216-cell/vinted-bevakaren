@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       stil:
-        description: "Vilken video: fynd, salt eller topp5"
+        description: "Vilken video – eller statistik för en rapport om hur videorna går"
         type: choice
-        options: [fynd, salt, topp5]
+        options: [fynd, salt, topp5, statistik]
         default: fynd
       dag:
         description: "Fylls i av boten – lämna tomt"
@@ -58,7 +58,17 @@ jobs:
           key: tiktok-anvanda-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: tiktok-anvanda-
 
+      # Läser kontots öppna TikTok-sida. Krånglar det görs videon ändå.
+      - name: Hur går videorna?
+        continue-on-error: true
+        run: |
+          pip install -q -r ../vinted-bot/requirements.txt yt-dlp
+          python tiktok.py statistik ${{ inputs.stil == 'statistik' && '--rapport' || '' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+
       - name: Installera
+        if: inputs.stil != 'statistik'
         run: |
           pip install -q -r ../vinted-bot/requirements.txt pillow==13.0.0 opencv-python-headless==4.12.0.88
           npm ci --no-audit --no-fund
@@ -66,21 +76,27 @@ jobs:
           npx remotion browser ensure
 
       - name: Välj fynd
-        run: python tiktok.py valj --stil "$STIL"
+        id: valj
+        if: inputs.stil != 'statistik'
+        run: python tiktok.py valj --stil "$STIL" --dag "$DAG"
         env:
           STIL: ${{ inputs.stil }}
+          DAG: ${{ inputs.dag }}
 
       - name: Gör videon
+        if: inputs.stil != 'statistik'
         run: npx remotion render src/index.ts "$STIL" ut/video.mp4 --props=props.json --crf 20 --enforce-audio-track --log=error
         env:
-          STIL: ${{ inputs.stil }}
+          STIL: ${{ steps.valj.outputs.stil }}
 
       - name: Skicka till ägaren
+        if: inputs.stil != 'statistik'
         run: python tiktok.py skicka --video ut/video.mp4
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
 
       - uses: actions/cache/save@v4
+        if: success() || failure()
         with:
           path: tiktok-video/anvanda.json
           key: tiktok-anvanda-${{ github.run_id }}-${{ github.run_attempt }}

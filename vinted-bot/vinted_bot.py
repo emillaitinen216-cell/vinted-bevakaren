@@ -3580,7 +3580,7 @@ class LegitListener:
             return  # vanligt kommando för andra botar – svara bara på /help@dennabot
         private = (msg.get("chat") or {}).get("type") == "private"
         user_id = (msg.get("from") or {}).get("id")
-        if private and command in ("/lank", "/länk", "/betalinfo") and str(user_id) == self.owner(store):
+        if private and command in ("/lank", "/länk", "/betalinfo", "/tiktok") and str(user_id) == self.owner(store):
             self.owner_command(command, parts[1] if len(parts) > 1 else "", chat, store)
             return
         if command in ("/aterkalla", "/återkalla") and str(user_id) == self.owner(store) \
@@ -4205,7 +4205,24 @@ class LegitListener:
             pass
 
     def owner_command(self, command: str, arg: str, chat: str, store: "Store") -> None:
-        """/lank – ansökningslänken. /betalinfo text – vad den som ansöker ska betala och hur."""
+        """/lank – ansökningslänken. /betalinfo text – vad den som ansöker ska betala och hur.
+        /tiktok konto – vems videor statistiken i tiktok-video/ ska läsa."""
+        if command == "/tiktok":
+            name = re.sub(r"^(https?://)?(www\.|m\.)?tiktok\.com/", "", arg.strip(), flags=re.I)
+            name = re.split(r"[/?\s]", name, maxsplit=1)[0].lstrip("@").lower()
+            if name == "av":
+                store.set_setting("tiktok:account", "")
+                self.send_html(chat, "📊 Jag läser inte av ditt TikTok-konto längre. Videorna fortsätter komma.")
+            elif re.fullmatch(r"[a-z0-9._]{2,24}", name):
+                store.set_setting("tiktok:account", name)
+                self.send_html(chat, f"<b>📊 TikTok: @{name}</b>\nNär nästa video görs läser jag av hur dina videor går, och på "
+                                     "söndagskvällar skickar jag en rapport. Profilen måste vara öppen. Stoppa med /tiktok av")
+            else:
+                current = store.get_setting("tiktok:account")
+                self.send_html(chat, (f"<b>📊 TikTok: @{current}</b>\nByt konto med" if current else
+                                      "<b>📊 TikTok-statistik</b>\nSkriv ditt kontonamn så här:")
+                               + " <code>/tiktok ditt-kontonamn</code>")
+            return
         if command == "/betalinfo":
             arg = arg.strip()[:500]
             if arg:

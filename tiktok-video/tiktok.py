@@ -3,6 +3,7 @@
 
   python tiktok.py valj  --stil fynd|salt|topp5     väljer fynd, hämtar bilder, skriver props.json och text.json
   python tiktok.py skicka --video ut/video.mp4      skickar videon och bildtexten till ägarens privata chatt
+  python tiktok.py statistik [--rapport]            läser hur videorna går på TikTok (se statistik.py)
 
 Bara fynd som redan är SÅLDA används: siffrorna går att visa upp, och ingen får gruppens fynd gratis. Bilder där ett
 ansikte syns hoppas över. Loggen i ett publikt repo syns för alla – skriv aldrig ut fynd, chatt-id:n eller länkar.
@@ -26,6 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "vinted-bot"))
+import statistik  # noqa: E402
 import vinted_bot as vb  # noqa: E402
 
 NEED = {"fynd": 3, "salt": 3, "topp5": 5}
@@ -53,7 +55,7 @@ def candidates(store: vb.Store, since: int) -> list[dict]:
         name = vb.brand_name(brand)
         tags = [vb.fold(t) for line in lines if line.startswith("🏷") for t in re.findall(r"#(\w+)", line)]
         kind = next((KINDS[t] for t in tags if t in KINDS), None)
-        out.append({"id": item_id, "ts": ts, "sold_after": sold_after, "roi": roi, "gain": profit, "url": photo,
+        out.append({"id": item_id, "kind": kind, "ts": ts, "sold_after": sold_after, "roi": roi, "gain": profit, "url": photo,
                     "deal": {"title": lines[0], "lines": [line for line in lines[1:] if line], "brand": name,
                              "label": f"{name}-{kind}" if kind else name, "price": vb.money(price),
                              "resale": vb.money(resale), "profit": vb.money(profit), "percent": round(roi * 100),
@@ -62,11 +64,17 @@ def candidates(store: vb.Store, since: int) -> list[dict]:
     return out
 
 
-def ranked(found: list[dict], style: str) -> list[dict]:
-    """Bäst först: snabbast sålda för "salt", annars störst vinst i förhållande till priset."""
+def ranked(found: list[dict], style: str, boost=lambda c: 1.0) -> list[dict]:
+    """Bäst först: snabbast sålda för "salt", annars störst vinst i förhållande till priset.
+    boost: över 1 för märken och plagg som gått bra på TikTok."""
     if style == "salt":
-        return sorted(found, key=lambda c: (c["sold_after"] > 3600, c["sold_after"] / max(1.0, c["gain"])))
-    return sorted(found, key=lambda c: -c["gain"] * (1 + min(c["roi"], 4)))
+        return sorted(found, key=lambda c: (c["sold_after"] > 3600, c["sold_after"] / max(1.0, c["gain"]) / boost(c)))
+    return sorted(found, key=lambda c: -c["gain"] * (1 + min(c["roi"], 4)) * boost(c))
+
+
+def popularity(state: dict):
+    brands, kinds = statistik.lift(state, "marken"), statistik.lift(state, "plagg")
+    return lambda c: 2 ** (brands.get(c["deal"]["brand"], 0) + kinds.get(c["kind"], 0))
 
 
 def has_face(image) -> bool:
@@ -103,13 +111,13 @@ def save_photo(url: str, path: Path) -> bool:
     return True
 
 
-def pick(store: vb.Store, style: str, used: dict[str, int], photo, now: float) -> tuple[list[dict], str]:
+def pick(store: vb.Store, style: str, used: dict[str, int], photo, now: float, boost=lambda c: 1.0) -> tuple[list[dict], str]:
     """Fynden till videon och hur färska de är ("idag", "senaste dygnet" …). photo(kandidat, nummer) -> gick bilden?"""
     checked: dict[int, bool] = {}
     for days, when in ((1, "senaste dygnet"), (3, "de senaste dagarna"), (7, "senaste veckan")):
         chosen: list[dict] = []
         found = [c for c in candidates(store, int(now - days * 86400)) if str(c["id"]) not in used]
-        for c in ranked(found, style):
+        for c in ranked(found, style, boost):
             if c["deal"]["brand"] in {x["deal"]["brand"] for x in chosen}:
                 continue  # olika märken ser roligare ut
             if c["id"] not in checked:
@@ -128,19 +136,27 @@ def pick(store: vb.Store, style: str, used: dict[str, int], photo, now: float) -
     return [], ""
 
 
-def post_text(style: str, deals: list[dict], when: str, rnd: random.Random) -> str:
-    """Bildtexten till TikTok."""
+def post_text(style: str, deals: list[dict], when: str, rnd: random.Random, lifts: dict[str, float] | None = None) -> tuple[str, str]:
+    """Bildtexten till TikTok och vilken öppningsrad den fick. Rader som gett fler visningar väljs oftare."""
     a = deals[0]
     if style == "topp5":
-        hook = rnd.choice([f"Topp 5 Vinted-fynd {when} 👀 Vilket hade du köpt?", f"5 fynd vår bot hittade på Vinted {when} 📈 Nummer 1 är galen"])
+        hooks = [f"Topp 5 Vinted-fynd {when} 👀 Vilket hade du köpt?", f"5 fynd vår bot hittade på Vinted {when} 📈 Nummer 1 är galen",
+                 f"De 5 bästa Vinted-fynden {when} – håller du med om nummer 1?"]
     elif style == "salt":
-        hook = rnd.choice([f"{a['label']} för {a['price']} kr – såld {a['sold']} ⚡", f"Såld {a['sold']} 😳 Hade du hunnit?"])
+        hooks = [f"{a['label']} för {a['price']} kr – såld {a['sold']} ⚡", f"Såld {a['sold']} 😳 Hade du hunnit?",
+                 f"{a['price']} kr för {a['label']} 💨 Borta {a['sold']}"]
     else:
-        hook = rnd.choice([f"{a['label']} för {a['price']} kr på Vinted 🤯", f"Min bot hittade en {a['label']} för {a['price']} kr 👀"
-                           if not a["label"].endswith(("jeans", "skor")) else f"Min bot hittade {a['label']} för {a['price']} kr 👀"])
+        one = a["label"] if a["label"].endswith(("jeans", "skor")) else f"en {a['label']}"
+        hooks = [f"{a['label']} för {a['price']} kr på Vinted 🤯", f"Min bot hittade {one} för {a['price']} kr 👀",
+                 f"Köp för {a['price']} kr, värd ca {a['resale']} kr 📈 {a['label']} på Vinted"]
+    names = [f"{style}-{i}" for i in range(len(hooks))]
+    n = rnd.choices(range(len(hooks)), [2 ** (lifts or {}).get(name, 0) for name in names])[0]
     tags = ["#vinted", "#vintedfynd", "#reselling", "#secondhand", "#sverige"]
-    brand = "#" + re.sub(r"[^a-z0-9]", "", vb.fold(a["brand"]))
-    return f"{hook} Gratis Discord – länk i bio! {' '.join(tags[:4] + [brand] + tags[4:])}"
+    return f"{hooks[n]} Gratis Discord – länk i bio! {' '.join(tags[:4] + [brand_tag(a)] + tags[4:])}", names[n]
+
+
+def brand_tag(deal: dict) -> str:
+    return "#" + re.sub(r"[^a-z0-9]", "", vb.fold(deal["brand"]))
 
 
 def owner_chat(store: vb.Store, token: str) -> str:
@@ -165,32 +181,61 @@ def upload(token: str, method: str, fields: dict, name: str, path: Path) -> None
         raise SystemExit(f"Kunde inte nå Telegram ({type(e).__name__})") from None
 
 
+def send_text(token: str, chat: str, html: str) -> None:
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", headers={"Content-Type": "application/json"},
+                                 data=json.dumps({"chat_id": chat, "text": html, "parse_mode": "HTML",
+                                                  "link_preview_options": {"is_disabled": True}}).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            resp.read()
+    except OSError as e:  # HTTPError är också ett OSError
+        raise SystemExit(f"Kunde inte skicka statistiken ({type(e).__name__})") from None
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("steg", choices=["valj", "skicka"])
+    ap.add_argument("steg", choices=["valj", "skicka", "statistik"])
     ap.add_argument("--stil", choices=list(NEED), default="fynd")
     ap.add_argument("--db", type=Path, default=HERE.parent / "vinted-bot" / "vinted_bot.db")
     ap.add_argument("--anvanda", type=Path, default=HERE / "anvanda.json")
     ap.add_argument("--video", type=Path)
+    ap.add_argument("--dag", default="", help="ifylld när boten startar videon: då får statistiken välja stil")
+    ap.add_argument("--rapport", action="store_true", help="skicka statistiken även om det inte är söndag")
     args = ap.parse_args()
     store = vb.Store(args.db)
     now = time.time()
-    if args.steg == "skicka":
+    state = statistik.load(args.anvanda)
+    account = store.get_setting("tiktok:account") or ""
+    if args.steg != "valj":
         token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
         chat = owner_chat(store, token) if token else ""
         if not chat:
             raise SystemExit("Hittar inte ägarens chatt.")
+    if args.steg == "statistik":
+        if not account:
+            print("Inget TikTok-konto är angivet.")
+            return
+        posts = statistik.fetch(account)
+        print(f"Läste siffror för {len(posts)} videor.")
+        text = statistik.run(state, account, posts, now, args.rapport)
+        if text:
+            send_text(token, chat, text)
+        statistik.save(args.anvanda, state)
+        return
+    if args.steg == "skicka":
         info = json.loads((HERE / "text.json").read_text(encoding="utf-8"))
         upload(token, "sendVideo", {"chat_id": chat, "width": 1080, "height": 1920, "supports_streaming": "true", "parse_mode": "HTML",
                "caption": f"<b>🎬 Dagens TikTok-video {info['nummer']}</b>\nSpara videon, lägg upp den på TikTok och klistra in "
-                          f"texten (tryck på den för att kopiera):\n\n<code>{escape(info['text'], quote=False)}</code>"}, "video", args.video)
-        used = json.loads(args.anvanda.read_text()) if args.anvanda.exists() else {}
-        used.update({str(i): int(now) for i in info["ids"]})
-        args.anvanda.write_text(json.dumps({k: v for k, v in used.items() if v > now - USED_DAYS * 86400}))
+                          f"texten (tryck på den för att kopiera):\n\n<code>{escape(info['text'], quote=False)}</code>"
+                          + ("" if account else "\n\n📊 Skriv <code>/tiktok ditt-kontonamn</code> till mig, så mäter jag vilka "
+                             "videor som går bäst och gör fler sådana.")}, "video", args.video)
+        used = {**state["used"], **{str(i): int(now) for i in info["ids"]}}
+        state["used"] = {k: v for k, v in used.items() if v > now - USED_DAYS * 86400}
+        state["videor"].append({"ts": int(now), "text": info["text"], **info["video"]})
+        statistik.save(args.anvanda, state)
         print("Videon är skickad.")
         return
 
-    used = json.loads(args.anvanda.read_text()) if args.anvanda.exists() else {}
     client = None
 
     def photo(c: dict) -> bool:
@@ -208,14 +253,27 @@ def main() -> None:
             print(f"En bild gick inte att hämta ({type(e).__name__})")
             return False
 
-    chosen, when = pick(store, args.stil, used, photo, now)
-    if not chosen:
+    styles = [args.stil]
+    if args.dag:  # boten startade: statistiken väljer stil, och räcker inte fynden till den blir det en annan
+        first = statistik.plan_style(state, args.stil, datetime.fromtimestamp(now, vb.STOCKHOLM).toordinal())
+        styles = [first] + [s for s in NEED if s != first]
+    for style in styles:
+        chosen, when = pick(store, style, state["used"], photo, now, popularity(state))
+        if chosen:
+            break
+    else:
         raise SystemExit("Hittade inte tillräckligt många sålda fynd med bild.")
     deals = [c["deal"] for c in chosen]
     (HERE / "props.json").write_text(json.dumps({"deals": deals, "when": when}, ensure_ascii=False), encoding="utf-8")
     number = {"fynd": "1 av 3", "salt": "2 av 3", "topp5": "3 av 3"}[args.stil]
-    (HERE / "text.json").write_text(json.dumps({"text": post_text(args.stil, deals, when, random.Random()), "nummer": number,
-                                                "ids": [c["id"] for c in chosen]}, ensure_ascii=False), encoding="utf-8")
+    text, hook = post_text(style, deals, when, random.Random(), statistik.lift(state, "krok"))
+    (HERE / "text.json").write_text(json.dumps({
+        "text": text, "nummer": number, "ids": [c["id"] for c in chosen],
+        "video": {"stil": style, "krok": hook, "tagg": brand_tag(deals[0])[1:], "marken": [d["brand"] for d in deals],
+                  "plagg": sorted({c["kind"] for c in chosen if c["kind"]})}}, ensure_ascii=False), encoding="utf-8")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"stil={style}\n")
     print(f"Valde {len(chosen)} fynd.")
 
 

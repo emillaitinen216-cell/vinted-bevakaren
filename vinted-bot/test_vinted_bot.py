@@ -3692,6 +3692,14 @@ class JoinRequestTests(unittest.TestCase):
             "id": "q", "data": data, "from": {"id": user},
             "message": {"message_id": 9, "chat": {"id": self.OWNER, "type": "private"}}}})
 
+    def test_owner_sets_the_tiktok_account(self):
+        self.private(1, 4242, "/tiktok nagon")
+        self.assertFalse(self.store.get_setting("tiktok:account"))
+        for n, (text, want) in enumerate((("/tiktok @Vinted.Snipes", "vinted.snipes"), ("/tiktok https://www.tiktok.com/@snipes_1?lang=sv", "snipes_1"),
+                           ("/tiktok åäö !", "snipes_1"), ("/tiktok", "snipes_1"), ("/tiktok av", "")), 2):
+            self.private(n, self.OWNER, text)
+            self.assertEqual(self.store.get_setting("tiktok:account"), want)
+
     def test_whole_flow_from_link_to_approved(self):
         self.private(1, self.OWNER, "/betalinfo Swisha 99 kr till 070-123 45 67")
         self.assertIn("Betalinfo sparad", self.sent[-1][1]["text"])

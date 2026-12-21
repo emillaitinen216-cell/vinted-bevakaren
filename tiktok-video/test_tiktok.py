@@ -3,9 +3,11 @@ import random
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
+import statistik
 import tiktok
 from tiktok import vb
 
@@ -73,7 +75,8 @@ class TikTokTests(unittest.TestCase):
         deal = tiktok.candidates(self.store, 0)[0]["deal"]
         for style in tiktok.NEED:
             for seed in range(6):
-                text = tiktok.post_text(style, [deal], "idag", random.Random(seed))
+                text, hook = tiktok.post_text(style, [deal], "idag", random.Random(seed))
+                self.assertTrue(hook.startswith(style))
                 self.assertIn("#barbour", text)
                 self.assertLess(len(text), 300)
         with tempfile.TemporaryDirectory() as d:
@@ -83,7 +86,7 @@ class TikTokTests(unittest.TestCase):
             store.db.close()
             video, used = Path(d) / "v.mp4", Path(d) / "used.json"
             video.write_bytes(b"film")
-            (Path(d) / "text.json").write_text(json.dumps({"text": "hej <b>", "nummer": "1 av 3", "ids": [9]}))
+            (Path(d) / "text.json").write_text(json.dumps({"text": "hej <b>", "nummer": "1 av 3", "ids": [9], "video": {"stil": "fynd"}}))
             sent = []
             with mock.patch.object(tiktok, "HERE", Path(d)), mock.patch.object(tiktok, "upload", lambda *a: sent.append(a)), \
                     mock.patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "1:x"}), \
@@ -91,7 +94,93 @@ class TikTokTests(unittest.TestCase):
                 tiktok.main()
             self.assertEqual(sent[0][2]["chat_id"], "55")
             self.assertIn("hej &lt;b&gt;", sent[0][2]["caption"])
-            self.assertEqual(list(json.loads(used.read_text())), ["9"])
+            self.assertIn("/tiktok ditt-kontonamn", sent[0][2]["caption"])
+            state = json.loads(used.read_text())
+            self.assertEqual(list(state["used"]), ["9"])
+            self.assertEqual((state["videor"][0]["stil"], state["videor"][0]["text"]), ("fynd", "hej <b>"))
+
+    # ---- statistiken ----
+    def video(self, i, style="fynd", views=None, brand="Barbour", kind="jacka", age=5 * 86400, hook=None):
+        """En video som gjorts här, och inlägget om den lagts upp."""
+        ts = int(self.now - age)
+        text = f"{hook or f'{brand}-{kind} för {i} kr på Vinted 🤯'} Gratis Discord – länk i bio! #vinted #{brand.lower()}"
+        self.state["videor"].append({"ts": ts, "text": text, "stil": style, "krok": f"{style}-{i % 3}", "tagg": brand.lower(),
+                                     "marken": [brand], "plagg": [kind]})
+        if views is not None:
+            self.posts.append({"id": f"p{i}", "ts": ts + 600, "text": text, "visn": views, "gilla": 5, "komm": 1, "del": 0})
+
+    def fresh(self):
+        self.state, self.posts = statistik.load(Path("/finns/inte")), []
+
+    def test_old_state_file_is_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.json"
+            p.write_text('{"123": 5}')
+            self.assertEqual(statistik.load(p)["used"], {"123": 5})
+
+    def test_posts_are_matched_to_our_videos(self):
+        self.fresh()
+        same = "Topp 5 Vinted-fynd idag 👀 Vilket hade du köpt?"
+        self.video(1, "topp5", 100, "Barbour", hook=same)
+        self.video(2, "topp5", 200, "Moncler", hook=same)   # samma öppning, samma dag: märket avgör
+        self.video(3, views=None)                           # aldrig upplagd
+        self.posts.append({"id": "eget", "ts": int(self.now - 86400), "text": "Min egen video", "visn": 9, "gilla": 0, "komm": 0, "del": 0})
+        statistik.update(self.state, "konto", self.posts, self.now)
+        self.assertEqual([v.get("inlagg") for v in self.state["videor"]], ["p1", "p2", None])
+        statistik.update(self.state, "annat", [], self.now)  # nytt konto: börja om
+        self.assertEqual([v.get("inlagg") for v in self.state["videor"]], [None] * 3)
+
+    def test_young_videos_are_not_compared_and_first_ripe_count_is_kept(self):
+        self.fresh()
+        self.video(1, views=50, age=86400)
+        statistik.update(self.state, "konto", self.posts, self.now)
+        self.assertEqual(statistik.measured(self.state), [])
+        for later, views in ((2, 80), (9, 900)):
+            self.posts[0]["visn"] = views
+            statistik.update(self.state, "konto", self.posts, self.now + later * 86400)
+        self.assertEqual(statistik.measured(self.state)[0][1], 80)
+
+    def test_good_styles_brands_and_garments_are_chosen_more(self):
+        self.fresh()
+        for i in range(12):
+            style = list(tiktok.NEED)[i % 3]
+            self.video(i, style, 4000 if style == "salt" else 200, "Diesel" if style == "salt" else "Lee", "jeans" if style == "salt" else "skor")
+        early = dict(self.state, videor=self.state["videor"][:9])
+        statistik.update(early, "konto", self.posts[:9], self.now)
+        self.assertEqual(statistik.plan_style(early, "fynd", 1), "fynd")  # för lite att gå på
+        self.assertIn("Jag behöver 4 videor", statistik.report(early, self.now))
+        self.state["poster"] = {}
+        statistik.update(self.state, "konto", self.posts, self.now)
+        self.assertEqual([statistik.plan_style(self.state, slot, 1) for slot in ("fynd", "topp5")], ["salt", "salt"])
+        self.assertEqual({statistik.plan_style(self.state, "salt", d) for d in (1, 2)}, {"fynd", "topp5"})
+        boost = tiktok.popularity(self.state)
+        good = {"deal": {"brand": "Diesel"}, "kind": "jeans", "gain": 100.0, "roi": 1.0, "sold_after": 600}
+        bad = {"deal": {"brand": "Lee"}, "kind": "skor", "gain": 110.0, "roi": 1.0, "sold_after": 600}
+        new = {"deal": {"brand": "Ny"}, "kind": None, "gain": 1.0, "roi": 1.0, "sold_after": 600}
+        self.assertGreater(boost(good), boost(new))
+        for style in tiktok.NEED:
+            self.assertIs(tiktok.ranked([bad, good], style, boost)[0], good)
+            self.assertIs(tiktok.ranked([good, bad], style)[0], bad)
+        text = statistik.report(self.state, self.now)
+        self.assertIn("flest av sorten ”Såldes snabbt”", text)
+        self.assertIn("Märken som går bäst: Diesel", text)
+        self.assertLess(len(text), 4000)
+
+    def test_when_the_owner_gets_a_message(self):
+        self.fresh()
+        self.assertIn("Hittar inga videor", statistik.run(self.state, "konto", [], self.now, False))
+        self.assertIsNone(statistik.run(self.state, "konto", [], self.now, False))        # tjata inte
+        self.video(1, views=10)
+        self.assertIn("Så går det", statistik.run(self.state, "konto", self.posts, self.now, False))
+        sunday = datetime(2026, 12, 20, 19, 10, tzinfo=vb.STOCKHOLM).timestamp()
+        self.state["rapport"] = 0
+        self.assertIsNone(statistik.run(self.state, "konto", self.posts, sunday - 86400, False))
+        self.assertIsNotNone(statistik.run(self.state, "konto", self.posts, sunday, False))
+        self.assertIsNone(statistik.run(self.state, "konto", self.posts, sunday + 3600, False))
+        for _ in range(8):
+            self.assertIsNone(statistik.run(self.state, "konto", [], sunday, False))
+        self.assertIn("går inte att läsa", statistik.run(self.state, "konto", [], sunday, False))
+        self.assertEqual(len(self.state["poster"]), 1)                                     # siffrorna finns kvar
 
 
 if __name__ == "__main__":
