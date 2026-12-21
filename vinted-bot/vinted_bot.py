@@ -7541,6 +7541,29 @@ class Bot:
             return False
         return True
 
+    def group_news(self, today: str | None = None) -> int:
+        """Nyheter till gruppen (news i config.yaml): var och en skrivs en gång, senast den dag som står i until."""
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        if self.dry_run or not self.store or not tg or not str(tg.chat_id).startswith("-"):
+            return 0
+        today, sent = today or f"{datetime.now(STOCKHOLM):%Y-%m-%d}", 0
+        for item in self.cfg.get("news") or []:
+            key = f"news:{item['id']}"
+            if self.store.get_setting(key) or str(item["until"]) < today:
+                continue
+            buttons = menu_links(self.store.get_setting("bot:username") or "", *(item.get("buttons") or []))
+            self.store.set_setting(key, today)  # före: hellre missad än två gånger
+            try:
+                tg.send(Message(item["title"], str(item["text"]).strip().splitlines(), "", buttons=buttons,
+                                topic=item.get("topic") or self.cfg.get("chat_topic") or None))
+            except (NotifyError, OSError) as e:
+                self.store.set_setting(key, "")  # nytt försök nästa körning
+                log.warning("Kunde inte skriva en nyhet i gruppen (%s)", getattr(e, "status", type(e).__name__))
+                continue
+            sent += 1
+            log.info("Skrev en nyhet i gruppen.")
+        return sent
+
     TUNE_MIN, TUNE_MAX = 0.8, 1.25  # vinstgränsen kan bli 80–125 % av den i config.yaml
     TUNE_RARE = 28                  # färre fynd än så på två veckor (2 om dagen) = ett märke som får få fynd
 
@@ -7835,7 +7858,7 @@ class Bot:
     def try_daily_summary(self) -> None:
         """Dagens bästa och (på söndagar) veckorapporten – fel här får aldrig stoppa boten."""
         for report, what in ((self.daily_summary, "dagens bästa fynd"), (self.weekly_report, "veckorapporten"),
-                             (self.monthly_leaderboard, "månadens topplista"), (self.auto_tune, "självjusteringen"),
+                             (self.monthly_leaderboard, "månadens topplista"), (self.group_news, "nyheterna till gruppen"), (self.auto_tune, "självjusteringen"),
                              (self.owner_alarms, "larmen till ägaren"),
                              (self.discord_daily, "Discord-tipset och -sammanfattningen"),
                              (self.check_trials, "provveckorna"),

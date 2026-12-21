@@ -190,6 +190,25 @@ commands_topic: "🤖 Kommandon"
 # Öppen flik där medlemmarna kan prata, fråga om äkthet och sälja till varandra. false = ingen.
 chat_topic: "💬 Snack"
 
+# Nyheter som boten skriver en gång i gruppen (i Snack om inget annat står i topic), senast den dag
+# som står i until. buttons öppnar boten privat på rätt sak. Gamla nyheter kan tas bort härifrån.
+news:
+  - id: bokforing
+    until: "2026-12-24"
+    title: "📒 Nytt: din egen bokföring"
+    buttons: [bokforing]
+    text: |
+      Nu räknar boten ut hur mycket du tjänar på det du säljer.
+
+      🛒 Skriv in vad du köpt. Fynd du tryckt "Jag tar den" på bokförs med ett tryck.
+      💸 Välj plagget när det är sålt och skriv priset.
+      📊 Se vinst, marginal och vad du har i lager, per månad, år och totalt.
+      ⬇️ Ladda ner allt som en Excel-fil.
+
+      Det är privat, ingen annan medlem ser dina siffror. Det du redan rapporterat med /sald finns med.
+
+      Tryck på knappen här under, eller skriv /bokforing privat till boten.
+
 # Låst flik där boten varje dag visar vilka märken bland fynden som säljs snabbast, mest
 # och med störst vinst (senaste 30 dagarna). false = ingen statistikflik.
 stats_topic: "📊 Statistik"

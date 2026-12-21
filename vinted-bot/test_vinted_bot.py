@@ -2767,6 +2767,26 @@ class BookkeepingTests(unittest.TestCase):
         self.assertEqual({(r["title"], r["sold"], r["item_id"]) for r in self.books().rows()}, {("Maya jacka", 900, 42), ("Plagg", 300, 0)})
 
 
+class GroupNewsTests(unittest.TestCase):
+    GROUP = "-1001"
+    setUp = ButtonMenuTests.setUp
+
+    def test_news_is_posted_once_and_not_too_late(self):
+        self.store.set_setting("bot:username", "fyndbot")
+        self.store.set_setting("topic:-1001:💬 Snack", "9")
+        bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [vb.TelegramNotifier(TOKEN, "-1001", store=self.store)])
+        bot.notifiers[0]._forum = True
+        self.assertEqual(bot.group_news("2026-12-25"), 0)
+        with mock.patch.object(vb, "http_post_json", side_effect=vb.NotifyError(500, "x")):
+            self.assertEqual(bot.group_news("2026-12-22"), 0)
+        self.sent.clear()
+        self.assertEqual((bot.group_news("2026-12-22"), bot.group_news("2026-12-22")), (1, 0))
+        ((method, payload),) = self.sent
+        self.assertEqual((method, payload["message_thread_id"]), ("sendMessage", 9))
+        self.assertIn("din egen bokföring", payload["text"])
+        self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["url"], "https://t.me/fyndbot?start=bokforing")
+
+
 class MoreGroupFeatureTests(unittest.TestCase):
     """Kopierisk i fynden, toppmärken, tyst natt, veckorapport och egna bevakningar."""
     GROUP = "-1001"
