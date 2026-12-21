@@ -60,7 +60,7 @@ jobs:
 
       - name: Installera
         run: |
-          pip install -q -r ../vinted-bot/requirements.txt pillow opencv-python-headless
+          pip install -q -r ../vinted-bot/requirements.txt pillow==13.0.0 opencv-python-headless==4.12.0.88
           npm ci --no-audit --no-fund
           sudo apt-get install -y -qq fonts-noto-color-emoji > /dev/null
           npx remotion browser ensure

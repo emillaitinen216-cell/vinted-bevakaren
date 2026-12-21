@@ -28,6 +28,14 @@ class TikTokTests(unittest.TestCase):
     def pick(self, style, used=(), bad=()):
         return tiktok.pick(self.store, style, {str(i): 1 for i in used}, lambda c: c["id"] not in bad, self.now)
 
+    def test_face_check_runs_with_the_installed_opencv(self):
+        try:
+            import cv2  # noqa: F401
+            from PIL import Image
+        except ImportError:
+            self.skipTest("opencv eller pillow saknas")
+        self.assertFalse(tiktok.has_face(Image.new("RGB", (400, 500), "white")))
+
     def test_only_real_sold_deals_without_warnings(self):
         self.deal(1)
         self.deal(2, status=None)                       # inte såld än
