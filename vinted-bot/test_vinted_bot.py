@@ -2767,6 +2767,22 @@ class BookkeepingTests(unittest.TestCase):
         self.assertEqual({(r["title"], r["sold"], r["item_id"]) for r in self.books().rows()}, {("Maya jacka", 900, 42), ("Plagg", 300, 0)})
 
 
+class BrandFollowTests(unittest.TestCase):
+    def test_only_new_listings_that_really_disappear_count(self):
+        import marken_koll
+        f, mk = marken_koll.Follow(), lambda *ids: [vb.parse_item(item(id=i), BASE) if hasattr(vb, "parse_item") else
+                                                    mock.Mock(id=i, title="x", price=100) for i in ids]
+        for now, ids in ((0, (1, 2)), (600, (4, 3, 1)), (1200, ()), (1800, (4, 1)), (2400, (5, 4, 3, 1)), (3000, (5, 1))):
+            f.look(mk(*ids), mk(*ids), now)
+        res = f.result(60)
+        self.assertEqual((res["nya"], res["sålda"], res["min_till_såld"]), (3, 2, [40, 40]))  # 2 var gammal, 3 kom tillbaka en gång
+        many = marken_koll.Follow()
+        many.look(mk(100), mk(100), 0)
+        many.look(mk(101), mk(101), 1)
+        many.look(mk(*range(200, 270)), mk(*range(200, 270)), 2)                       # 101 har hamnat längre bak: okänt, inte såld
+        self.assertEqual(many.result(1)["sålda"], 0)
+
+
 class GroupNewsTests(unittest.TestCase):
     GROUP = "-1001"
     setUp = ButtonMenuTests.setUp

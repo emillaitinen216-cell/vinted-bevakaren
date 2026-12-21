@@ -8,6 +8,9 @@ on:
       vanta:
         description: "Minuter mellan mätningarna"
         default: "45"
+      folj:
+        description: "Följ nya billiga annonser så här många minuter i stället (säkrare)"
+        default: "0"
 
 permissions:
   contents: read
@@ -15,7 +18,7 @@ permissions:
 jobs:
   mat:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +37,9 @@ jobs:
       - name: Mät
         env:
           VANTA: ${{ inputs.vanta }}
+          FOLJ: ${{ inputs.folj }}
         run: |
-          python marken_koll.py kandidater.yaml --vanta "$VANTA" --del ${{ matrix.del }}/5 > resultat.json
+          val=(--vanta "$VANTA")
+          if [ "$FOLJ" != "0" ]; then val=(--folj "$FOLJ" --andel 0.6 --minst 300); fi
+          python marken_koll.py kandidater.yaml "${val[@]}" --del ${{ matrix.del }}/5 > resultat.json
           echo "RESULTAT:$(gzip -c resultat.json | base64 -w0)"

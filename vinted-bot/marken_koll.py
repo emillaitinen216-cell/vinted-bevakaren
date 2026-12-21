@@ -5,6 +5,11 @@
 För varje kandidat: vad det annonseras för (median), hur många nya annonser det blir per dygn, och hur många av de
 billiga annonserna (under --andel av medianen) som försvinner medan mätningen väntar – alltså säljs. Märken som
 boten redan bevakar är med som jämförelse, eftersom man vet hur deras fynd säljs.
+
+    python marken_koll.py kandidater.yaml --folj 300 --andel 0.6 > resultat.json
+
+Säkrare: följer varje märke i 300 minuter. Annonser som dyker upp under tiden (de gamla billiga är sådana som ingen
+velat ha) kollas om och om igen, och resultatet visar hur många av dem som försvann och hur fort.
 """
 from __future__ import annotations
 
@@ -59,11 +64,66 @@ def fetch(client, search, pages: int, price_cap: bool, pause) -> tuple[list[vb.I
     return matching(list(everything.values()), search), min(everything, default=0)
 
 
+class Follow:
+    """Nya billiga annonser i ett märke: när de sågs första gången, och när de försvann."""
+
+    def __init__(self):
+        self.top: int | None = None        # högsta annons-id vid första kollen – allt över är nytt
+        self.items: dict[int, dict] = {}
+
+    def look(self, everything: list[vb.Item], matched: list[vb.Item], now: float) -> None:
+        if not everything:
+            return                         # tomt svar: hellre ingen kunskap än att alla räknas som sålda
+        ids, reach = {i.id for i in everything}, min(i.id for i in everything)
+        if len(everything) < 60:
+            reach = 0                      # allt fick plats på sidan
+        if self.top is None:
+            self.top = max(ids)
+            return
+        for item in matched:
+            if item.id > self.top:
+                self.items.setdefault(item.id, {"title": item.title[:60], "price": item.price, "first": now, "gone": None})
+        for item_id, seen in self.items.items():
+            if item_id in ids:
+                seen["gone"], seen["last"] = None, now
+            elif item_id > reach and seen["gone"] is None:
+                seen["gone"] = now
+
+    def result(self, minutes: float) -> dict:
+        gone = [s for s in self.items.values() if s["gone"]]
+        return {"nya": len(self.items), "sålda": len(gone), "nya_per_dygn": round(len(self.items) / max(minutes, 1) * 1440, 1),
+                "min_till_såld": sorted(round((s["gone"] - s["first"]) / 60) for s in gone),
+                "sålda_exempel": [[s["title"], s["price"]] for s in gone[:12]],
+                "kvar_exempel": [[s["title"], s["price"]] for s in self.items.values() if not s["gone"]][:8]}
+
+
+def follow(first: dict, client, minutes: float, pause) -> dict:
+    start, rounds, watched = time.time(), 0, {name: Follow() for name in first}
+    while True:
+        begun = time.time()
+        for name, f in first.items():
+            try:
+                everything = client.fetch(f["search"], 1, price_cap=True)
+                watched[name].look(everything, matching(everything, f["search"]), time.time())
+            except vb.FetchError as e:
+                print(f"{name}: {e}", file=sys.stderr, flush=True)
+                time.sleep(15)
+            pause()
+        rounds += 1
+        if time.time() - start >= minutes * 60:
+            break
+        time.sleep(max(0, min(begun + 480, start + minutes * 60) - time.time()))
+    print(f"{rounds} varv", file=sys.stderr, flush=True)
+    return {name: f["res"] | {"varv": rounds} | watched[name].result((time.time() - start) / 60) for name, f in first.items()}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("kandidater")
     parser.add_argument("--vanta", type=float, default=60, help="minuter mellan de två mätningarna")
     parser.add_argument("--andel", type=float, default=0.5, help="billig = under den här andelen av medianen")
+    parser.add_argument("--folj", type=float, default=0, help="följ nya billiga annonser så här många minuter i stället")
+    parser.add_argument("--minst", type=float, default=0, help="hoppa över märken med lägre median än så (REF är alltid med)")
     parser.add_argument("--del", dest="part", default="1/1", help="t.ex. 2/4 = andra fjärdedelen av listan")
     args = parser.parse_args(argv)
     cfg, _ = vb.load_config(vb.HERE / "config.yaml")
@@ -82,7 +142,13 @@ def main(argv=None) -> int:
             median = statistics.median(prices)
             times = sorted(t for i in all_items if (t := uploaded(i)))
             hours = (time.time() - times[max(0, len(times) // 10)]) / 3600 if times else 0
+            if median < args.minst and not row["namn"].startswith("REF "):
+                continue
             cheap = search_for(row, cfg, cap=median * args.andel)
+            if args.folj:
+                first[row["namn"]] = {"search": cheap, "res": {"median": round(median), "kvartil": round(prices[len(prices) // 4]),
+                                                               "antal": len(prices), "billig_under": round(median * args.andel)}}
+                continue
             pool, _ = fetch(client, cheap, 2, True, pause)
             first[row["namn"]] = {"row": row, "search": cheap, "pool": pool, "at": time.time(), "res": {
                 "median": round(median), "kvartil": round(prices[len(prices) // 4]), "antal": len(prices),
@@ -93,6 +159,9 @@ def main(argv=None) -> int:
         except vb.FetchError as e:
             print(f"{row['namn']}: {e}", file=sys.stderr, flush=True)
             time.sleep(15)
+    if args.folj:
+        print(json.dumps(follow(first, client, args.folj, pause), ensure_ascii=False))
+        return 0
     start = min((f["at"] for f in first.values()), default=time.time())
     time.sleep(max(0, start + args.vanta * 60 - time.time()))
     out = {}
