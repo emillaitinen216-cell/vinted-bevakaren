@@ -1916,6 +1916,7 @@ class Store:
                 item_id INTEGER, ts INTEGER, search TEXT, brand TEXT, title TEXT, price REAL,
                 total REAL, resale REAL, profit REAL, url TEXT);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS photos (item_id INTEGER PRIMARY KEY, url TEXT, ts INTEGER);  -- för TikTok-videorna
             CREATE TABLE IF NOT EXISTS pending (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, message TEXT);
             -- Varje sökning bedömer en annons själv första gången den ser den, så att en bred sökning
             -- (t.ex. alla fältjackor) inte "tar" annonsen innan märkets egen sökning hunnit bedöma den.
@@ -2437,6 +2438,8 @@ class Store:
         self.db.execute("INSERT INTO deals VALUES (?,?,?,?,?,?,?,?,?,?)",
                         (it.id, int(time.time()), deal.search, it.brand, it.title, it.price,
                          it.total, deal.resale, deal.profit, it.url))
+        if it.photo:
+            self.db.execute("INSERT OR REPLACE INTO photos VALUES (?, ?, ?)", (it.id, it.photo, int(time.time())))
         self.db.commit()
 
     def is_initialized(self, name: str) -> bool:
@@ -2464,6 +2467,7 @@ class Store:
         # Statistiken räknar 30 dagar bakåt (plus ett dygn) – sålda fynd måste finnas kvar minst så länge.
         self.db.execute("DELETE FROM sent WHERE ts < ?", (int(time.time()) - self.SENT_DAYS * 86400,))
         self.db.execute("DELETE FROM bargains WHERE ts < ?", (cutoff,))
+        self.db.execute("DELETE FROM photos WHERE ts < ?", (int(time.time()) - 14 * 86400,))
         # "🙋 Jag tar den" på fynd som inte längre finns kvar i sent.
         self.db.execute("DELETE FROM settings WHERE key LIKE 'claim:%' AND key NOT IN ("
                         "SELECT 'claim:' || chat_id || ':' || message_id FROM sent UNION "

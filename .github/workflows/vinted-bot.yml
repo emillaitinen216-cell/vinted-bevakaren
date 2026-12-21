@@ -99,6 +99,30 @@ jobs:
           path: vinted-bot/vinted_bot.db
           key: vinted-db-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - name: Dags för en TikTok-video?
+        # Tre om dagen, svensk tid. Krånglar det påverkas inte boten, och videon får högst tre försök.
+        if: success() || failure()
+        continue-on-error: true
+        timeout-minutes: 2
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$(TZ=Europe/Stockholm date +%H)" in
+            12|13|14) stil=fynd ;;
+            16|17|18) stil=salt ;;
+            19|20|21) stil=topp5 ;;
+            *) exit 0 ;;
+          esac
+          dag=$(TZ=Europe/Stockholm date +%F)
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow tiktok-video.yml --limit 20 --json displayTitle,conclusion \
+                   --jq "[.[] | select(.displayTitle == \"TikTok $stil $dag\")]")
+          if [ "$(jq '[.[] | select(.conclusion == "success" or .conclusion == "" or .conclusion == null)] | length' <<< "$runs")" -gt 0 ] ||
+             [ "$(jq length <<< "$runs")" -ge 3 ]; then
+            exit 0
+          fi
+          gh workflow run tiktok-video.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f stil="$stil" -f dag="$dag"
+
       - name: Starta nästa körning om tio minuter
         # Även om något steg ovan misslyckades, men inte om körningen avbröts för hand.
         if: success() || failure()

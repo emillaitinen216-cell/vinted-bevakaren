@@ -1,0 +1,6 @@
+node_modules/
+public/fynd/
+ut/
+props.json
+text.json
+__pycache__/
