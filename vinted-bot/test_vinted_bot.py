@@ -2465,8 +2465,31 @@ class PanelExportTests(unittest.TestCase):
         self.assertEqual((sum(data["timmar_48"]), data["timmar_48"][47], data["timmar_48"][46]), (2, 1, 1))
         self.assertEqual((data["vecka"]["fynd"], data["vecka"]["sålda_andel"]), (2, 0.5))
         self.assertEqual((data["vip"], data["ansökningar_väntar"], data["köp_väntar"], data["jobbfel"]), (21, 1, 1, {"Discord": 2}))
+        self.assertEqual(data["betalningar"], [])  # ingen är insläppt än
         self.assertNotIn("Kim", str(data))      # inga namn på medlemmar i underlaget
         self.assertNotIn("Robin", str(data))
+
+
+class PaymentExportTests(unittest.TestCase):
+    def test_amounts(self):
+        import export_stats
+        with tempfile.TemporaryDirectory() as tmp:
+            store = vb.Store(Path(tmp) / "bot.db")
+            for user, status in ((1, "insläppt"), (2, "insläppt"), (3, "insläppt"), (4, "väntar"), (5, "insläppt")):
+                store.db.execute("INSERT INTO join_requests VALUES (?, '-1', 'Kim', ?, ?)", (user, 1000 + user, status))
+            for user, plan in ((1, "medlem"), (2, "medlem"), (3, "vinst")):
+                store.db.execute("INSERT INTO memberships VALUES (?, '-1', ?, ?, NULL, 0)", (user, plan, 2000 + user))
+            store.set_setting("join:discount:2", "VIP50-ABC")
+            store.set_setting("dpay:user:9", json.dumps({"status": "godkänd", "name": "Robin", "since": 3000}))
+            store.set_setting("dpay:user:8", json.dumps({"status": "gammal", "since": 3001}))
+            store.db.commit()
+            got = export_stats.payments(store.db)
+            store.db.close()
+        self.assertEqual([(p["tid"], p["via"], p["belopp"], p["typ"]) for p in got],
+                         [(3000, "Discord", 150, ""), (2003, "Telegram", 0, "giveaway"), (2002, "Telegram", 75, ""),
+                          (2001, "Telegram", 150, ""), (1005, "Telegram", None, "")])
+        self.assertEqual(len({p["id"] for p in got}), 5)
+        self.assertNotIn("Robin", str(got))
 
 
 class ButtonMenuTests(unittest.TestCase):

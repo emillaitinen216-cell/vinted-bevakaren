@@ -4,6 +4,7 @@
 
 Används av workflowet Exportera statistik, som krypterar resultatet innan det skrivs i den publika loggen.
 """
+import hashlib
 import json
 import re
 import sqlite3
@@ -49,6 +50,31 @@ def traffic(db: sqlite3.Connection, now: int, days: int = 7) -> dict:
     return out
 
 
+def payments(db: sqlite3.Connection, price: int = 150, reduced: int = 75) -> list[dict]:
+    """Alla som släppts in som VIP och vad de ska ha betalat, utan namn. belopp None = boten vet inte (insläppta innan
+    betalningen gick via boten). Beloppet är priset, inte en bekräftad inbetalning – ägaren rättar det i panelen."""
+    def rows(sql):
+        try:
+            return db.execute(sql).fetchall()
+        except sqlite3.OperationalError:
+            return []
+    tag = lambda text: "k" + hashlib.sha256(text.encode()).hexdigest()[:12]  # noqa: E731
+    codes = dict(rows("SELECT substr(key, 15), value FROM settings WHERE key LIKE 'join:discount:%' AND value != ''"))
+    plans = {user: (plan, started) for user, plan, started in rows("SELECT user_id, plan, started FROM memberships")}
+    out = []
+    for user, ts in rows("SELECT user_id, MAX(ts) FROM join_requests WHERE status = 'insläppt' GROUP BY user_id"):
+        plan, started = plans.get(user, (None, None))
+        amount = {"medlem": reduced if codes.get(str(user)) else price, "vinst": 0}.get(plan)
+        out.append({"id": tag(f"telegram:{user}"), "tid": started or ts, "via": "Telegram", "belopp": amount,
+                    "typ": "giveaway" if plan == "vinst" else "kort" if plan == "stripe" else ""})
+    for key, value in rows("SELECT key, value FROM settings WHERE key LIKE 'dpay:user:%'"):
+        state = json.loads(value or "{}")
+        if state.get("status") == "godkänd":
+            out.append({"id": tag(key), "tid": state.get("since") or 0, "via": "Discord", "typ": "",
+                        "belopp": reduced if state.get("discount") else price})
+    return sorted(out, key=lambda p: p["tid"], reverse=True)
+
+
 def panel(db: sqlite3.Connection, now: int) -> dict:
     """Läget just nu till ägarens kontrollpanel: fynd per timme och dag, senaste fynden, vad som väntar på svar
     och botens egna felräknare. Inga namn, chatt-id:n eller länkar till medlemmar."""
@@ -88,6 +114,7 @@ def panel(db: sqlite3.Connection, now: int) -> dict:
                      "url": url, "status": status, "såld_efter": after}
                     for _, ts, search, brand, title, price, profit, url, status, after in deals[:12]],
         "vip": int(vip[1]) if vip else None,
+        "betalningar": payments(db),
         "ansökningar_väntar": one("SELECT COUNT(*) FROM join_requests WHERE status = 'väntar'"),
         "ansökningar_nya_7_dagar": one("SELECT COUNT(*) FROM join_requests WHERE status = 'väntar' AND ts >= ?", (now - 7 * DAY,)),
         "köp_väntar": sum(s.get("status") == "väntar" for s in states),
