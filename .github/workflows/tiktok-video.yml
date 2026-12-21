@@ -16,6 +16,9 @@ on:
       dag:
         description: "Fylls i av boten – lämna tomt"
         default: ""
+      pubkey:
+        description: "Granska: skriv bara ut bilderna, krypterade med den här nyckeln (PEM, base64). Lämna tomt"
+        default: ""
 
 concurrency:
   group: tiktok-video
@@ -60,6 +63,7 @@ jobs:
 
       # Läser kontots öppna TikTok-sida. Krånglar det görs videon ändå.
       - name: Hur går videorna?
+        if: inputs.pubkey == ''
         continue-on-error: true
         run: |
           pip install -q -r ../vinted-bot/requirements.txt yt-dlp
@@ -75,22 +79,49 @@ jobs:
           sudo apt-get install -y -qq fonts-noto-color-emoji > /dev/null
           npx remotion browser ensure
 
+      # Bilderna till alla tre sorterna, för den som har den privata nyckeln. Inget skickas och inget räknas som använt.
+      - name: Granska bilderna
+        if: inputs.pubkey != ''
+        env:
+          PUBKEY: ${{ inputs.pubkey }}
+        run: |
+          mkdir granska
+          for stil in fynd salt topp5; do
+            python tiktok.py valj --stil "$stil" || continue
+            cp props.json "granska/$stil.json"
+            python - "$stil" <<'P'
+          import json, sys
+          from PIL import Image
+          deals = json.load(open("props.json"))["deals"]
+          sheet = Image.new("RGB", (300 * len(deals), 400))
+          for i, d in enumerate(deals):
+              im = Image.open("public/" + d["photo"]); im.thumbnail((300, 400)); sheet.paste(im, (300 * i, 0))
+          sheet.save(f"granska/{sys.argv[1]}.jpg", quality=70)
+          P
+          done
+          printf '%s' "$PUBKEY" | base64 -d > pub.pem
+          openssl rand -hex 32 > key.txt
+          tar cz granska | openssl enc -aes-256-cbc -pbkdf2 -salt -out g.enc -pass file:key.txt
+          openssl pkeyutl -encrypt -pubin -inkey pub.pem -in key.txt -out key.enc
+          echo "NYCKEL:$(base64 -w0 key.enc)"
+          base64 -w4000 g.enc | sed 's/^/DATA:/'
+
       - name: Välj fynd
         id: valj
-        if: inputs.stil != 'statistik'
+        if: inputs.stil != 'statistik' && inputs.pubkey == ''
         run: python tiktok.py valj --stil "$STIL" --dag "$DAG"
         env:
           STIL: ${{ inputs.stil }}
           DAG: ${{ inputs.dag }}
 
       - name: Gör videon
-        if: inputs.stil != 'statistik'
+        if: inputs.stil != 'statistik' && inputs.pubkey == ''
         run: npx remotion render src/index.ts "$STIL" ut/video.mp4 --props=props.json --crf 20 --enforce-audio-track --log=error
         env:
           STIL: ${{ steps.valj.outputs.stil }}
 
       - name: Skicka till ägaren
-        if: inputs.stil != 'statistik'
+        if: inputs.stil != 'statistik' && inputs.pubkey == ''
         run: python tiktok.py skicka --video ut/video.mp4
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
