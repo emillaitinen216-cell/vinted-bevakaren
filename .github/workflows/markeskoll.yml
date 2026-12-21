@@ -40,6 +40,6 @@ jobs:
           FOLJ: ${{ inputs.folj }}
         run: |
           val=(--vanta "$VANTA")
-          if [ "$FOLJ" != "0" ]; then val=(--folj "$FOLJ" --andel 0.6 --minst 300); fi
+          if [ "$FOLJ" != "0" ]; then val=(--folj "$FOLJ" --andel 0.75 --minst 300); fi
           python marken_koll.py kandidater.yaml "${val[@]}" --del ${{ matrix.del }}/5 > resultat.json
           echo "RESULTAT:$(gzip -c resultat.json | base64 -w0)"
