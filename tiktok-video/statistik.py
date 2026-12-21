@@ -125,7 +125,7 @@ def best_styles(state: dict) -> list[str]:
 
 
 def plan_style(state: dict, slot: str, day: int) -> str:
-    """Den bästa stilen kl. 12 och 19. Kl. 16 turas de andra två om, så att de fortsätter mätas."""
+    """Den bästa stilen två gånger av tre. På platsen "salt" turas de andra två om, så att de fortsätter mätas."""
     order = best_styles(state)
     if not order:
         return slot
@@ -164,7 +164,7 @@ def report(state: dict, now: float) -> str:
     lines += ["", "<b>➡️ Framöver</b>"]
     if order:
         lines.append(f"Jag gör flest av sorten ”{STYLES[order[0]]}” och väljer öppningsrader, märken och plagg som gått bra oftare. "
-                     "En video om dagen är av en annan sort, så att jag märker om något ändras.")
+                     "Var tredje video är av en annan sort, så att jag märker om något ändras.")
     else:
         lines.append(f"Jag behöver {ENOUGH} videor av varje sort som legat ute i två dygn innan jag väljer sort efter siffrorna. "
                      "Hittills: " + ", ".join(f"{STYLES[s]} {n}" for s, n in counts(state).items()) + ".")

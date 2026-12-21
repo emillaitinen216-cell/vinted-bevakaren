@@ -100,18 +100,20 @@ jobs:
           key: vinted-db-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Dags för en TikTok-video?
-        # Tre om dagen, svensk tid. Krånglar det påverkas inte boten, och videon får högst tre försök.
+        # En om dagen kl. 16 (sorterna turas om), svensk tid. TIKTOK_PER_DAG: 3 ger kl. 12, 16 och 19. Krånglar det påverkas inte boten, och videon får högst tre försök.
         if: success() || failure()
         continue-on-error: true
         timeout-minutes: 2
         working-directory: ${{ github.workspace }}
         env:
+          TIKTOK_PER_DAG: 1
           GH_TOKEN: ${{ github.token }}
         run: |
-          case "$(TZ=Europe/Stockholm date +%H)" in
-            12|13|14) stil=fynd ;;
-            16|17|18) stil=salt ;;
-            19|20|21) stil=topp5 ;;
+          case "$TIKTOK_PER_DAG-$(TZ=Europe/Stockholm date +%H)" in
+            3-12|3-13|3-14) stil=fynd ;;
+            3-16|3-17|3-18) stil=salt ;;
+            3-19|3-20|3-21) stil=topp5 ;;
+            1-16|1-17|1-18) sorter=(fynd salt topp5); stil=${sorter[$(( $(date +%s) / 86400 % 3 ))]} ;;
             *) exit 0 ;;
           esac
           dag=$(TZ=Europe/Stockholm date +%F)

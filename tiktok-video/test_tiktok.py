@@ -86,7 +86,7 @@ class TikTokTests(unittest.TestCase):
             store.db.close()
             video, used = Path(d) / "v.mp4", Path(d) / "used.json"
             video.write_bytes(b"film")
-            (Path(d) / "text.json").write_text(json.dumps({"text": "hej <b>", "nummer": "1 av 3", "ids": [9], "video": {"stil": "fynd"}}))
+            (Path(d) / "text.json").write_text(json.dumps({"text": "hej <b>", "ids": [9], "video": {"stil": "fynd"}}))
             sent = []
             with mock.patch.object(tiktok, "HERE", Path(d)), mock.patch.object(tiktok, "upload", lambda *a: sent.append(a)), \
                     mock.patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "1:x"}), \

@@ -1,5 +1,5 @@
 # Gör en TikTok-video av gruppens riktiga, redan sålda fynd och skickar den till ägaren privat i Telegram.
-# Startas av Vinted-bevakaren kl. 12, 16 och 19 (GitHubs eget schema startar inte på det här kontot).
+# Startas av Vinted-bevakaren kl. 16 (GitHubs eget schema startar inte på det här kontot).
 #   Stoppa videorna:  Actions › TikTok-video › ⋯ › Disable workflow
 #   Göra en direkt:   Actions › TikTok-video › Run workflow
 name: TikTok-video

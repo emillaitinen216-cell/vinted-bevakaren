@@ -220,7 +220,7 @@ def main() -> None:
     if args.steg == "skicka":
         info = json.loads((HERE / "text.json").read_text(encoding="utf-8"))
         upload(token, "sendVideo", {"chat_id": chat, "width": 1080, "height": 1920, "supports_streaming": "true", "parse_mode": "HTML",
-               "caption": f"<b>🎬 Dagens TikTok-video {info['nummer']}</b>\nSpara videon, lägg upp den på TikTok och klistra in "
+               "caption": f"<b>🎬 Dagens TikTok-video</b>\nSpara videon, lägg upp den på TikTok och klistra in "
                           f"texten (tryck på den för att kopiera):\n\n<code>{escape(info['text'], quote=False)}</code>"
                           "\n\n⚠️ Videon är reklam för din grupp, och TikTok kräver att det märks. Annars kan den stoppas från För dig. "
                           "Innan du lägger upp: <b>Fler alternativ</b> › innehållsdeklaration och annonser › slå på › "
@@ -263,10 +263,9 @@ def main() -> None:
         raise SystemExit("Hittade inte tillräckligt många sålda fynd med bild.")
     deals = [c["deal"] for c in chosen]
     (HERE / "props.json").write_text(json.dumps({"deals": deals, "when": when}, ensure_ascii=False), encoding="utf-8")
-    number = {"fynd": "1 av 3", "salt": "2 av 3", "topp5": "3 av 3"}[args.stil]
     text, hook = post_text(style, deals, when, random.Random(), statistik.lift(state, "krok"))
     (HERE / "text.json").write_text(json.dumps({
-        "text": text, "nummer": number, "ids": [c["id"] for c in chosen],
+        "text": text, "ids": [c["id"] for c in chosen],
         "video": {"stil": style, "krok": hook, "tagg": brand_tag(deals[0])[1:], "marken": [d["brand"] for d in deals],
                   "plagg": sorted({c["kind"] for c in chosen if c["kind"]})}}, ensure_ascii=False), encoding="utf-8")
     if os.environ.get("GITHUB_OUTPUT"):
