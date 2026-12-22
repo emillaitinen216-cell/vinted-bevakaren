@@ -1,6 +1,6 @@
 """Varför ett märke får få fynd: hämtar de nyaste annonserna och räknar vad de sorteras bort på.
 
-    python varfor.py "Superdry" "Field jacket"      # delar av sökningarnas namn i config.yaml
+    python varfor.py "Superdry" "Field jacket"      # delar av sökningarnas namn i config.yaml; en siffra = antal sidor
 
 Bara öppna annonsuppgifter. Sista raden visar hur många fynd olika vinstkrav hade gett.
 """
@@ -28,13 +28,13 @@ def tally(items: list, search, cfg: dict) -> tuple[Counter, dict[int, int]]:
     return why, levels
 
 
-def main(names: list[str]) -> int:
+def main(names: list[str], pages: int = 2) -> int:
     cfg, searches = vb.load_config(Path(vb.HERE / "config.yaml"))
     client = vb.VintedClient(cfg["domain"], cfg["currency"], cfg["impersonate"])
     for search in (s for s in searches if any(n.lower() in s.name.lower() for n in names)):
         items = {}
         try:
-            for page in (1, 2):
+            for page in range(1, pages + 1):
                 items |= {i.id: i for i in client.fetch(search, page)}
                 time.sleep(random.uniform(1.5, 3))
         except vb.FetchError as e:
@@ -44,6 +44,13 @@ def main(names: list[str]) -> int:
         why, levels = tally(list(items.values()), search, cfg)
         for reason, n in why.most_common(9):
             print(f"  {n:4} {reason}")
+        other: dict[str, list] = {}
+        for i in items.values():
+            if search.rule_for(i.brand) is None and i.brand:
+                other.setdefault(i.brand, []).append(i.price)
+        if top := sorted(((len(p), b, sorted(p)) for b, p in other.items() if len(p) >= 4), reverse=True)[:14]:
+            print("  andra märken (antal, lägre fjärdedel/mitten): " + ", ".join(
+                f"{b} {n} st {p[len(p) // 4]:.0f}/{p[len(p) // 2]:.0f}" for n, b, p in top))
         print(f"  fynd vid vinstkrav (nu {search.min_profit:.0f}): " + ", ".join(f"{k}: {n}" for k, n in levels.items()))
         near = [i for i in items.values() if vb.evaluate(i, search, cfg)[1].startswith(("vinst", "ROI"))]
         for i in sorted(near, key=lambda i: i.price)[:4]:
@@ -52,4 +59,4 @@ def main(names: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main([a for a in sys.argv[1:] if not a.isdigit()], next((int(a) for a in sys.argv[1:] if a.isdigit()), 2)))
