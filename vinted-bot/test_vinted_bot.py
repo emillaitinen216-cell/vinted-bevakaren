@@ -13,6 +13,7 @@ from unittest import mock
 from pathlib import Path
 
 import bokforing as bok
+import discord_setup
 import vinted_bot as vb
 
 BASE = "https://www.vinted.se"
@@ -2816,6 +2817,79 @@ class BrandFollowTests(unittest.TestCase):
         many.look(mk(101), mk(101), 1)
         many.look(mk(*range(200, 270)), mk(*range(200, 270)), 2)                       # 101 har hamnat längre bak: okänt, inte såld
         self.assertEqual(many.result(1)["sålda"], 0)
+
+
+class OfferTests(unittest.TestCase):
+    """Tillfälligt pris på VIP: rätt pris överallt, ett utskick var, och det vanliga priset efteråt."""
+    GROUP = "-1001"
+    OFFER = {"id": "jul", "name": "julerbjudande", "price": 119, "until": "2026-12-31"}
+
+    def setUp(self):
+        ButtonMenuTests.setUp(self)
+        self.cfg["offer"] = dict(self.OFFER)
+        self.day = vb.datetime(2026, 12, 22, 20, 45, tzinfo=vb.STOCKHOLM)
+        self.store.set_setting("join:payinfo", "Swisha 150 kr till 070-000 01 50")
+
+    def at(self, day):
+        clock = mock.patch.object(vb, "datetime", wraps=vb.datetime)
+        clock.start().now.return_value = day
+        self.addCleanup(clock.stop)
+
+    def test_price_everywhere_until_the_last_day(self):
+        self.at(vb.datetime(2026, 12, 31, 23, 59, tzinfo=vb.STOCKHOLM))
+        self.assertEqual((vb.vip_price(self.cfg), vb.reduced_price(self.cfg)), (119, 75))
+        self.assertEqual(vb.pay_text(self.cfg, "Swisha 150 kr till 070-000 01 50"),
+                         "Swisha 119 kr till 070-000 01 50 (julerbjudande t.o.m. 31 december, ordinarie 150 kr)")
+        self.assertIn("Swisha 119 kr", self.listener.pay_steps(self.store)[0])
+        self.assertIn("119 kr", vb.expected_payment(self.cfg, None)[0])
+        self.assertIn("75 kr", vb.expected_payment(self.cfg, "VIP50-ABCDEF")[0])
+        self.assertIn("119 kr", json.dumps(discord_setup.vip_card("", self.cfg), ensure_ascii=False))
+
+    def test_ordinary_price_comes_back(self):
+        self.at(vb.datetime(2027, 1, 1, 0, 1, tzinfo=vb.STOCKHOLM))
+        self.assertEqual(vb.vip_price(self.cfg), 150)
+        self.assertIn("Swisha 150 kr till 070-000 01 50", self.listener.pay_steps(self.store)[0])
+        self.assertNotIn("119", json.dumps(discord_setup.guide(cfg=self.cfg) + [discord_setup.vip_card("", self.cfg)]))
+
+    def test_sent_once_to_waiting_applicants_and_discord(self):
+        self.at(self.day)
+        for user, name in ((7, "Med"), (20, "Väntar"), (21, "Blockerat"), (22, "Tappad")):
+            self.store.add_join_request(user, self.GROUP, name)
+        self.store.add_join_request(23, self.GROUP, "Nekad")
+        self.store.set_join_status(23, self.GROUP, "nekad")
+        self.store.db.execute("UPDATE join_requests SET ts = ?", (int(self.day.timestamp()) - 5000,))
+        self.store.set_setting("discord:channel:vip-telegram", "5")
+        self.store.set_setting("discord:channel:köp-vip", "6")
+        tg = vb.TelegramNotifier(TOKEN, self.GROUP, store=self.store)
+        bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [tg])
+        bot.OFFER_PAUSE = 0
+        sent, down = [], {22}
+
+        def private(user, msg):
+            if user == "21":
+                raise vb.NotifyError(403, "blocked")
+            if int(user) in down:
+                raise vb.urllib.error.URLError("reset")
+            sent.append((user, msg.title, "\n".join(msg.lines)))
+        posts = []
+        with mock.patch.object(tg, "is_member", side_effect=lambda u: u == 7), mock.patch.object(tg, "send_private", side_effect=private), \
+                mock.patch.object(vb, "discord_api", side_effect=lambda *a: posts.append(a[1:])), \
+                mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "x"}):
+            self.assertEqual(bot.run_offer(self.day.replace(hour=23)), 0)            # inte på natten
+            self.assertEqual(bot.run_offer(self.day), 1)
+            down.clear()
+            self.store.add_join_request(24, self.GROUP, "Ny")                        # ser priset direkt i svaret
+            self.store.db.execute("UPDATE join_requests SET ts = ? WHERE user_id = 24", (int(self.day.timestamp()) + 60,))
+            self.assertEqual(bot.run_offer(self.day), 1)                             # bara den som inte nåddes
+            self.assertEqual(bot.run_offer(self.day), 0)
+            self.assertEqual(bot.run_offer(self.day.replace(year=2027)), 0)
+        self.assertEqual([u for u, *_ in sent], ["20", "22"])
+        self.assertIn("VIP för 119 kr", sent[0][1])
+        self.assertIn("Swisha 119 kr till 070-000 01 50", sent[0][2])
+        ((method, path, payload),) = posts
+        self.assertEqual((method, path, payload["allowed_mentions"]), ("POST", "/channels/5/messages", {"parse": ["everyone"]}))
+        self.assertIn("<#6>", payload["embeds"][0]["description"])
+        self.assertEqual(json.loads(self.store.get_setting("offer:log"))["price"], 119)
 
 
 class GroupNewsTests(unittest.TestCase):

@@ -119,6 +119,7 @@ DEFAULTS: dict = {
     "giveaway": True,                   # veckans giveaway i Discord (#giveaway)
     "giveaway_days": 30,                # vinsten: så många dagars medlemskap (false = för alltid)
     "giveaway_new": True,               # false = den pågående dras, sedan startar ingen ny
+    "offer": None,                      # tillfälligt pris på VIP: {id, name, price, until}
     "stripe_price": 150,                # kortbetalning via Stripe (kräver STRIPE_SECRET_KEY): kronor per period
     "stripe_interval": "month",         # month = per månad, year = per år
     "stripe_success_url": "https://telegram.org/",  # dit köparen kommer efter betalningen
@@ -1070,8 +1071,40 @@ REFERRAL_CODE = re.compile(r"\bVIP50-[A-Z0-9]{6}\b", re.I)
 CODE_ATTEMPT = re.compile(r"(vip\s*-?\s*50|rabatt|\bkod(en)?\b|\bcode\b|\bdiscount\b|halva\s+priset|\b75\s*(kr|:-))", re.I)
 
 
-def vip_price(cfg: dict) -> int:
+def current_offer(cfg: dict, today: str | None = None) -> dict | None:
+    """Det tillfälliga priset på VIP (offer i config.yaml), till och med dagen i until."""
+    offer = cfg.get("offer")
+    return offer if offer and (today or f"{datetime.now(STOCKHOLM):%Y-%m-%d}") <= str(offer["until"]) else None
+
+
+def base_price(cfg: dict) -> int:
     return int(cfg.get("stripe_price") or 150)
+
+
+def vip_price(cfg: dict) -> int:
+    return int((current_offer(cfg) or {}).get("price") or base_price(cfg))
+
+
+def reduced_price(cfg: dict) -> int:
+    """Med rabattkod: halva det vanliga priset, även när ett erbjudande gäller."""
+    return min(round(base_price(cfg) / 2), vip_price(cfg))
+
+
+MONTHS = ("januari februari mars april maj juni juli augusti september oktober november december").split()
+
+
+def offer_until(offer: dict) -> str:
+    _, month, day = str(offer["until"]).split("-")
+    return f"{int(day)} {MONTHS[int(month) - 1]}"
+
+
+def pay_text(cfg: dict, text: str) -> str:
+    """Ägarens betalinfo, med erbjudandets pris i stället för det vanliga så länge det gäller."""
+    offer, base = current_offer(cfg), base_price(cfg)
+    if not offer:
+        return text
+    new = re.sub(rf"\b{base}(?=\s*(kr|kronor|sek|:-))", str(offer["price"]), text, flags=re.I)
+    return new + f" ({offer['name']} t.o.m. {offer_until(offer)}, ordinarie {base} kr)"
 
 
 def bad_code_text(cfg: dict, bold: str = "<b>", end: str = "</b>") -> str:
@@ -1088,7 +1121,7 @@ def expected_payment(cfg: dict, discount: str | None, tried_code: bool = False) 
     """Raden till ägaren med beloppet köparen ska ha betalat – så att 75 kr utan kod syns direkt."""
     full = vip_price(cfg)
     if discount:
-        return [f"💰 Ska ha betalat: <b>{round(full / 2)} kr</b> (rabattkod {discount})"]
+        return [f"💰 Ska ha betalat: <b>{reduced_price(cfg)} kr</b> (rabattkod {discount})"]
     return [f"💰 Ska ha betalat: <b>{full} kr</b> – ingen giltig rabattkod"] + (
         ["⚠️ Skrev en rabattkod som <b>inte gäller</b> – kolla att hela summan är betald"] if tried_code else [])
 
@@ -4063,7 +4096,7 @@ class LegitListener(BookMenu):
         return link + (f" (@{escape(username, quote=False)})" if username else "")
 
     def pay_steps(self, store: "Store") -> list[str]:
-        pay = (store.get_setting("join:payinfo") or "").strip()
+        pay = pay_text(self.cfg, (store.get_setting("join:payinfo") or "").strip())
         first = f"1. Betala: {escape(pay, quote=False)}" if pay else "1. Betala enligt instruktionerna du fått från ägaren."
         steps = [first, "2. Skicka en <b>skärmdump på betalningen</b> här i chatten.",
                  "När betalningen är kollad släpps du in direkt och får ett meddelande här."]
@@ -4213,7 +4246,7 @@ class LegitListener(BookMenu):
             if code and store.redeem_referral_code(code.group(0), user_id):
                 store.set_setting(f"join:discount:{user_id}", code.group(0).upper())
                 self.send_html(chat, "\n".join(["<b>🎟️ Rabattkoden gäller!</b>",
-                                                f"Du betalar <b>halva priset</b> för VIP: <b>{round(vip_price(self.cfg) / 2)} kr</b>. "
+                                                f"Du betalar <b>halva priset</b> för VIP: <b>{reduced_price(self.cfg)} kr</b>. "
                                                 "Betala och skicka en skärmdump på betalningen här."]
                                                + self.card_line(store, user_id, True)))
             elif store.get_setting(f"join:discount:{user_id}") and (code or CODE_ATTEMPT.search(said)):
@@ -5629,7 +5662,7 @@ class DiscordListener:
             return
         self.api(self.token, "PUT", f"/channels/{thread_id}/thread-members/{user}")
         owner_added = self.add_owner(thread_id, store)
-        pay = (store.get_setting("join:payinfo") or "").strip()
+        pay = pay_text(self.cfg, (store.get_setting("join:payinfo") or "").strip())
         lines = [f"💎 **Köp VIP** – <@{user}>, den här tråden ser bara du och ägaren.", ""]
         if card := self.card_link(store, user):
             lines += [card, "", "**Eller Swish:**"]
@@ -5863,7 +5896,7 @@ class DiscordListener:
             elif code and store.redeem_referral_code(code.group(0), -int(user)):
                 state["discount"] = code.group(0).upper()
                 state.pop("badcode", None)
-                reply = (f"🎟️ Rabattkoden gäller – du betalar **halva priset: {round(vip_price(self.cfg) / 2)} kr**. "
+                reply = (f"🎟️ Rabattkoden gäller – du betalar **halva priset: {reduced_price(self.cfg)} kr**. "
                          "Betala och skicka skärmdumpen här.")
                 if card := self.card_link(store, user, discount=True):
                     reply += "\n" + card
@@ -7584,6 +7617,73 @@ class Bot:
             return False
         return True
 
+    def run_offer(self, now: datetime | None = None) -> int:
+        """Erbjudandet i config.yaml: ett inlägg till alla i Discord, och ett privat meddelande till dem som redan har
+        ansökt i Telegram men inte är med. Var och en får det högst en gång, aldrig på natten."""
+        now = now or datetime.now(STOCKHOLM)
+        offer = current_offer(self.cfg, f"{now:%Y-%m-%d}")
+        if self.dry_run or not self.store or not offer or not 9 <= now.hour < 22:
+            return 0
+        key, base = f"offer:{offer['id']}", base_price(self.cfg)
+        if not self.store.get_setting(key + ":start"):  # den som ansöker senare ser priset direkt i svaret
+            self.store.set_setting(key + ":start", str(int(now.timestamp())))
+            self.store.set_setting("offer:log", json.dumps({"price": offer["price"], "from": int(now.timestamp()),
+                                                           "until": str(offer["until"])}))
+        start, until = int(self.store.get_setting(key + ":start")), offer_until(offer)
+        token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+        if token and not self.store.get_setting(key + ":discord"):
+            self.offer_to_discord(token, offer, key)
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        pay = pay_text(self.cfg, (self.store.get_setting("join:payinfo") or "").strip())
+        if not tg or not pay:
+            return 0
+        sent = missed = 0
+        for user_id, _, ts in self.store.pending_join_requests():
+            mine = f"{key}:dm:{user_id}"
+            if ts > start or self.store.get_setting(mine) or tg.is_member(user_id):
+                continue
+            self.store.set_setting(mine, "1")  # före: hellre missad än två gånger
+            try:
+                tg.send_private(str(user_id), Message(f"🎄 {offer['name'].capitalize()}: VIP för {offer['price']} kr", [
+                    f"Du har ansökt till vår grupp med Vinted-fynd. Till och med {until} kostar VIP {offer['price']} kr "
+                    f"i stället för {base} kr.", "",
+                    "Så går du med:", f"1. {pay}", "2. Skicka en skärmdump på betalningen här i chatten.", "",
+                    "Du släpps in när betalningen är kollad. Har du redan betalat behöver du inte göra något."], "", buttons=[]))
+                sent += 1
+            except Exception as e:
+                missed += 1
+                if never_arrived(e):
+                    self.store.set_setting(mine, "")  # nytt försök nästa körning
+            time.sleep(self.OFFER_PAUSE)
+        if sent or missed:
+            log.info("Erbjudandet: skickade privat till %d som ansökt (%d gick inte att nå).", sent, missed)
+        return sent
+
+    OFFER_PAUSE = 1.0
+
+    def offer_to_discord(self, token: str, offer: dict, key: str) -> None:
+        channel, buy = (self.discord_channel_id(token, n) for n in ("vip-telegram", "köp-vip"))
+        if not channel or not buy:
+            return
+        self.store.set_setting(key + ":discord", "1")  # före: hellre missat än två @everyone
+        try:
+            discord_api(token, "POST", f"/channels/{channel}/messages", {
+                "content": f"@everyone 🎄 {offer['name'].capitalize()}: VIP för {offer['price']} kr",
+                "allowed_mentions": {"parse": ["everyone"]},
+                "embeds": [{"title": f"🎄 VIP för {offer['price']} kr i stället för {base_price(self.cfg)} kr",
+                            "color": DISCORD_GOLD, "description": "\n".join([
+                                f"Erbjudandet gäller till och med **{offer_until(offer)}**.", "",
+                                "• Fynden direkt i mobilen, med uträknad vinst och kopierisk",
+                                "• Egna bevakningar på vilket märke som helst",
+                                "• Prischeck och legitcheck utan gräns", "",
+                                f"Gå till <#{buy}> och tryck på 💳, så öppnas en privat tråd med hur du betalar."])}]})
+        except (NotifyError, OSError) as e:
+            if never_arrived(e):
+                self.store.set_setting(key + ":discord", "")
+            log.warning("Discord: kunde inte skriva om erbjudandet (%s)", getattr(e, "status", type(e).__name__))
+            return
+        log.info("Discord: skrev om erbjudandet.")
+
     def group_news(self, today: str | None = None) -> int:
         """Nyheter till gruppen (news i config.yaml): var och en skrivs en gång, senast den dag som står i until."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
@@ -7904,7 +8004,7 @@ class Bot:
     def try_daily_summary(self) -> None:
         """Dagens bästa och (på söndagar) veckorapporten – fel här får aldrig stoppa boten."""
         for report, what in ((self.daily_summary, "dagens bästa fynd"), (self.weekly_report, "veckorapporten"),
-                             (self.monthly_leaderboard, "månadens topplista"), (self.group_news, "nyheterna till gruppen"), (self.auto_tune, "självjusteringen"),
+                             (self.monthly_leaderboard, "månadens topplista"), (self.group_news, "nyheterna till gruppen"), (self.run_offer, "erbjudandet"), (self.auto_tune, "självjusteringen"),
                              (self.owner_alarms, "larmen till ägaren"),
                              (self.discord_daily, "Discord-tipset och -sammanfattningen"),
                              (self.check_trials, "provveckorna"),

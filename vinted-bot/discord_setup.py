@@ -107,7 +107,16 @@ def looks(msg: dict) -> tuple:
             int(msg.get("flags") or 0) & 4)
 
 
-def vip_card(link: str) -> dict:
+def price_text(cfg: dict | None) -> str:
+    """VIP-priset i korten. Under ett erbjudande står slutdagen och det vanliga priset med."""
+    cfg = cfg or {}
+    text = f"**{vb.vip_price(cfg)} kr**"
+    if offer := vb.current_offer(cfg):
+        text = f"🎄 {text} t.o.m. {vb.offer_until(offer)} (ordinarie {vb.base_price(cfg)} kr)"
+    return text
+
+
+def vip_card(link: str, cfg: dict | None = None) -> dict:
     return message(card(
         "💎 VIP – fynden direkt i mobilen",
         "Boten söker igenom Vinted dygnet runt och skickar underprisade märkesplagg till vår Telegram-grupp, "
@@ -121,7 +130,7 @@ def vip_card(link: str) -> dict:
                 "• Färdig annonstext när du ska sälja",
                 "• Egen bokföring: vinst, marginal och lager",
                 "• Alla fynd live här i Discord också"])),
-            ("Pris", "**150 kr**, eller **75 kr** med en kod från <#bjud-in>", True),
+            ("Pris", price_text(cfg) + f", eller **{vb.reduced_price(cfg or {})} kr** med en kod från <#bjud-in>", True),
             ("Vad har sålts?", "Se <#sålda-fynd>", True),
             ("Så blir du medlem", "\n".join([
                 "**Här i Discord:** gå till <#köp-vip> och tryck på 💳",
@@ -129,7 +138,8 @@ def vip_card(link: str) -> dict:
         ]), buttons=[("Köp VIP", "#köp-vip")] + ([("Ansök i Telegram", link)] if link else []))
 
 
-def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0) -> list[dict]:
+def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0,
+          cfg: dict | None = None) -> list[dict]:
     """De fyra fästa inläggen i #guide. topics: flik -> {märke: söks extra ofta}, ur config.yaml.
     Inga kanalknappar här: den som inte tryckt på ✅ än ser inte de andra kanalerna."""
     looking = f"{searches} sökningar på herrkläder och skor" if searches else "Herrkläder och skor"
@@ -174,8 +184,9 @@ def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0) -
             card("💬 Gratis för alla",
                  fields=[("Prischeck", "<#prischeck>, 3 per dag", True), ("Legitcheck", "<#legit-check>, 3 per dag", True),
                          ("Sålda fynd", "<#sålda-fynd>", True)]),
-            card("💎 VIP – 150 kr",
-                 "Med en rabattkod från <#bjud-in> betalar du **75 kr**. Du betalar med Swish.",
+            card(f"💎 VIP – {vb.vip_price(cfg or {})} kr",
+                 *([f"{price_text(cfg)}."] if vb.current_offer(cfg or {}) else []),
+                 f"Med en rabattkod från <#bjud-in> betalar du **{vb.reduced_price(cfg or {})} kr**. Du betalar med Swish.",
                  color=vb.DISCORD_GOLD,
                  fields=[("Du får", "\n".join([
                              "• Telegram-gruppen med allt ovan",
@@ -203,11 +214,11 @@ def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0) -
     ]
 
 
-def layout(link: str, pinned: list[dict] | None = None) -> list[tuple[str, list[tuple[str, str, bool, object]]]]:
+def layout(link: str, pinned: list[dict] | None = None, cfg: dict | None = None) -> list[tuple[str, list[tuple[str, str, bool, object]]]]:
     """[(kategori, [(kanal, ämnesrad, bara läsa, inlägg som fästs: ett, en lista eller "")])]."""
     return [
         ("📌 INFO", [
-            ("guide", "Vad VintedSnipes är och vad vi erbjuder", True, pinned or guide()),
+            ("guide", "Vad VintedSnipes är och vad vi erbjuder", True, pinned or guide(cfg=cfg)),
             ("välkommen", "Börja här", True, message(
                 card("👋 Välkommen till VintedSnipes",
                      "Här hjälper vi varandra att köpa billigt och sälja med vinst på Vinted, Tradera och Sellpy.",
@@ -223,7 +234,7 @@ def layout(link: str, pinned: list[dict] | None = None) -> list[tuple[str, list[
                      "**4.** Ingen reklam för andra grupper eller servrar utan lov.",
                      "**5.** Du handlar på egen risk. Kolla äktheten innan du köper.",
                      footer="Bryter du mot reglerna kan du bli utkastad."))),
-            ("vip-telegram", "Fynden direkt i mobilen", True, vip_card(link)),
+            ("vip-telegram", "Fynden direkt i mobilen", True, vip_card(link, cfg)),
             ("support", "Behöver du hjälp? Skriv här så öppnas en privat ticket", False, message(
                 card("🎫 Support",
                      f"**Tryck på {vb.TICKET_EMOJI} här under**, eller skriv din fråga i kanalen.",
@@ -333,7 +344,8 @@ def brand_categories(brands: list[str]) -> list[tuple[str, list[tuple[str, str, 
 
 
 def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause: float = 1.0,
-          brands: list[str] = (), lock: bool = True, pinned: list[dict] | None = None) -> list[str]:
+          brands: list[str] = (), lock: bool = True, pinned: list[dict] | None = None,
+          cfg: dict | None = None) -> list[str]:
     """Skapar det som saknas. Returnerar namnen på kanalerna som skapades. brands: en VIP-kanal per märke
     (märkeskanaler för märken som inte längre bevakas tas bort). pinned: inläggen i #guide, se guide()."""
     raw_api = api
@@ -357,7 +369,7 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
     texts: list[tuple[str, list[dict]]] = []
     by_brand = brand_categories(list(brands)) if brands else []
     brand_home = {row[0]: category for category, rows in by_brand for row in rows}  # märkeskanal -> kategori
-    for position, (category, rows) in enumerate(layout(link, pinned) + by_brand):
+    for position, (category, rows) in enumerate(layout(link, pinned, cfg) + by_brand):
         if category not in categories:
             categories[category] = str(api(token, "POST", f"/guilds/{guild_id}/channels",
                                            {"name": category, "type": 4, "position": position})["id"])
@@ -613,7 +625,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg, searches = vb.load_config(vb.HERE / "config.yaml")
     try:
         created = build(token, os.environ.get("DISCORD_GUILD_ID") or None, link, brands=vb.brand_topics(searches, cfg),
-                        pinned=guide(vb.brands_by_topic(searches, cfg), len(searches)))
+                        pinned=guide(vb.brands_by_topic(searches, cfg), len(searches), cfg), cfg=cfg)
     except vb.NotifyError as e:
         hint = {401: "Fel token – kopiera en ny under Bot › Reset Token.",
                 403: "Boten saknar rättigheter – bjud in den med rätten Administratör.",

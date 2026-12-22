@@ -59,19 +59,23 @@ def payments(db: sqlite3.Connection, price: int = 150, reduced: int = 75) -> lis
         except sqlite3.OperationalError:
             return []
     tag = lambda text: "k" + hashlib.sha256(text.encode()).hexdigest()[:12]  # noqa: E731
+    offer = json.loads((rows("SELECT value FROM settings WHERE key = 'offer:log'") or [("",)])[0][0] or "{}")
+    def full(ts):  # priset som gällde när personen betalade (erbjudandet slutar vid midnatt svensk tid)
+        day = datetime.fromtimestamp(ts or 0, ZoneInfo("Europe/Stockholm")).strftime("%Y-%m-%d")
+        return offer["price"] if offer and (ts or 0) >= offer["from"] and day <= offer["until"] else price
     codes = dict(rows("SELECT substr(key, 15), value FROM settings WHERE key LIKE 'join:discount:%' AND value != ''"))
     plans = {user: (plan, started) for user, plan, started in rows("SELECT user_id, plan, started FROM memberships")}
     out = []
     for user, ts in rows("SELECT user_id, MAX(ts) FROM join_requests WHERE status = 'insläppt' GROUP BY user_id"):
         plan, started = plans.get(user, (None, None))
-        amount = {"medlem": reduced if codes.get(str(user)) else price, "vinst": 0}.get(plan)
+        amount = {"medlem": reduced if codes.get(str(user)) else full(started or ts), "vinst": 0}.get(plan)
         out.append({"id": tag(f"telegram:{user}"), "tid": started or ts, "via": "Telegram", "belopp": amount,
                     "typ": "giveaway" if plan == "vinst" else "kort" if plan == "stripe" else ""})
     for key, value in rows("SELECT key, value FROM settings WHERE key LIKE 'dpay:user:%'"):
         state = json.loads(value or "{}")
         if state.get("status") == "godkänd":
             out.append({"id": tag(key), "tid": state.get("since") or 0, "via": "Discord", "typ": "",
-                        "belopp": reduced if state.get("discount") else price})
+                        "belopp": reduced if state.get("discount") else full(state.get("since"))})
     return sorted(out, key=lambda p: p["tid"], reverse=True)
 
 
