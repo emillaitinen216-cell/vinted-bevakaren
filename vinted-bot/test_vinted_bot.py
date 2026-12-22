@@ -2765,6 +2765,28 @@ class BookkeepingTests(unittest.TestCase):
         self.assertEqual({(r["title"], r["sold"], r["item_id"]) for r in self.books().rows()}, {("Maya jacka", 900, 42), ("Plagg", 300, 0)})
 
 
+class ReconnectTests(unittest.TestCase):
+    def call(self, *answers):
+        with mock.patch.object(vb.urllib.request, "urlopen", side_effect=list(answers)) as opened, mock.patch.object(vb.time, "sleep"):
+            try:
+                return vb.http_post_json("https://api.telegram.org/x", {}), opened.call_count
+            except Exception as e:
+                return type(e).__name__, opened.call_count
+
+    def test_broken_connection_is_tried_again(self):
+        reset = vb.urllib.error.URLError(ConnectionResetError(104, "Connection reset by peer"))
+        ok = mock.MagicMock()
+        ok.__enter__.return_value.read.return_value = b'{"ok": true}'
+        self.assertEqual(self.call(reset, ok), ({"ok": True}, 2))
+        self.assertEqual(self.call(reset, reset, reset), ("URLError", 3))
+
+    def test_no_second_try_when_the_message_may_have_arrived(self):
+        self.assertEqual(self.call(TimeoutError()), ("TimeoutError", 1))
+        self.assertEqual(self.call(ConnectionResetError()), ("ConnectionResetError", 1))
+        refused = vb.urllib.error.HTTPError("https://api.telegram.org/x", 400, "Bad Request", {}, io.BytesIO(b"nej"))
+        self.assertEqual(self.call(refused), ("NotifyError", 1))
+
+
 class BrandFollowTests(unittest.TestCase):
     def test_only_new_listings_that_really_disappear_count(self):
         import marken_koll

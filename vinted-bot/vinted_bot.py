@@ -798,6 +798,24 @@ class NotifyError(Exception):
         return str(new_id) if new_id else None
 
 
+RECONNECT_WAITS = (1.0, 3.0)  # sekunder före nytt försök när anslutningen bröts
+
+
+def open_url(req: urllib.request.Request, timeout: float):
+    """urlopen som försöker igen när anslutningen bröts innan anropet kom fram. (Bryts den medan man väntar på svaret
+    kommer ett annat fel än URLError – då kan meddelandet ha skickats, och ett nytt försök kunde ge det två gånger.)"""
+    for wait in (*RECONNECT_WAITS, None):
+        started = time.monotonic()
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError:
+            raise  # servern svarade
+        except urllib.error.URLError:
+            if wait is None or time.monotonic() - started > 5:  # svarar servern inte alls: stå inte och vänta igen
+                raise
+            time.sleep(wait)
+
+
 def http_post_json(url: str, payload: dict, timeout: float = 20):
     req = urllib.request.Request(
         url,
@@ -805,7 +823,7 @@ def http_post_json(url: str, payload: dict, timeout: float = 20):
         headers={"Content-Type": "application/json", "User-Agent": "vinted-bevakare/1.0"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_url(req, timeout) as resp:
             body = resp.read()
     except urllib.error.HTTPError as e:
         # Felet ska inte innehålla URL:en – för Telegram står token i den.
@@ -822,7 +840,7 @@ def http_post_file(url: str, fields: dict, field_name: str, filename: str, data:
     req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={mark}",
                                                           "User-Agent": "vinted-bevakare/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_url(req, timeout) as resp:
             resp.read()
     except urllib.error.HTTPError as e:
         raise NotifyError(e.code, e.read().decode("utf-8", "replace")[:300]) from None
@@ -977,7 +995,7 @@ def discord_api(token: str, method: str, path: str, payload: dict | None = None,
                  "User-Agent": "DiscordBot (https://github.com, 1.0) vinted-bevakare"})
     for attempt in range(6):
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with open_url(req, timeout) as resp:
                 body = resp.read()
             return json.loads(body) if body else None
         except urllib.error.HTTPError as e:
@@ -1668,7 +1686,7 @@ def telegram_api(token: str, method: str, params: dict | None = None, timeout: f
         url += "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"User-Agent": "vinted-bevakare/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_url(req, timeout) as resp:
             data = json.loads(resp.read())
     except urllib.error.HTTPError as e:
         try:
