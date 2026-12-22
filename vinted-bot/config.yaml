@@ -991,7 +991,7 @@ searches:
     tags: [Jacka]
     min_price: 60
     max_price: 240
-    min_profit: 110
+    min_profit: 150
     brands:
       Tommy Hilfiger: 410   # median ~440 kr, undre kvartil ~240 kr; 5 av 32 såldes
 
@@ -1001,7 +1001,7 @@ searches:
     tags: [Jacka]
     min_price: 50
     max_price: 190
-    min_profit: 90
+    min_profit: 115
     brands:
       Helly Hansen: 330     # median ~360 kr, undre kvartil ~240 kr; 6 av 32 såldes
 
@@ -1123,7 +1123,7 @@ searches:
     tags: [Skor]
     min_price: 100
     max_price: 430
-    min_profit: 150
+    min_profit: 220
     brands:
       Timberland: 640       # median ~735 kr, undre kvartil ~420 kr; 14 av 56 såldes
 
