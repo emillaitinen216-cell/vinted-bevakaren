@@ -2557,6 +2557,21 @@ class ButtonMenuTests(unittest.TestCase):
         self.assertIn("Steg 1", page["text"])
         self.assertEqual(self.store.watch_modes()[i], "allt")
 
+    def test_close_menu_and_open_it_again(self):
+        self.assertEqual([b["text"] for b in self.say("/meny")["reply_markup"]["keyboard"][-1]], ["✖️ Stäng menyn"])
+        page = self.say("✖️ Stäng menyn")
+        self.assertEqual(page["reply_markup"], {"remove_keyboard": True})
+        self.assertIn("/meny", page["text"])
+        self.assertNotIn("reply_markup", self.say("/topplista"))                    # svaren tar inte tillbaka knapparna
+        self.listener._menu_closed.clear()                                         # boten startar om var tionde minut
+        self.assertNotIn("reply_markup", self.say("/topplista"))
+        self.assertIn("keyboard", self.say("/topplista", user=1)["reply_markup"])   # gäller bara den som stängde
+        self.assertIn("Moncler", self.buttons(self.say("🔔 Ny bevakning")))          # knappar i meddelanden finns kvar
+        self.assertIn("keyboard", self.say("/meny")["reply_markup"])
+        self.assertIn("keyboard", self.say("/topplista")["reply_markup"])
+        owner = self.say("/meny", user=1)["reply_markup"]["keyboard"]
+        self.assertIn("📥 Ansökningar", [b["text"] for b in owner[-2]])
+
     def test_other_brand_and_own_price_are_typed_without_commands(self):
         self.say("🔔 Ny bevakning")
         self.press("b:x")

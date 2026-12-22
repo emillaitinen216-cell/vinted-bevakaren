@@ -3027,7 +3027,8 @@ MENU = [[("🔔 Ny bevakning", "bevaka"), ("📋 Mina bevakningar", "bevakningar
         [("📒 Bokföring", "bokforing"), ("💸 Sålt ett plagg", "sald")],
         [("🏆 Topplista", "topplista"), ("⚙️ Mer", "mer")]]
 OWNER_MENU = [("📥 Ansökningar", "ansokningar")]
-MENU_ACTIONS = {label: action for row in MENU + [OWNER_MENU] for label, action in row}
+CLOSE_MENU = [("✖️ Stäng menyn", "stang")]
+MENU_ACTIONS = {label: action for row in MENU + [OWNER_MENU, CLOSE_MENU] for label, action in row}
 # Knappar som väntar på att man skriver något: vad boten ber om.
 MENU_ASKS = {
     "pris": ("💰 Prischeck", "Vilket plagg? Skriv märke och modell, t.ex. Moncler Maya."),
@@ -3039,7 +3040,7 @@ MENU_ASKS = {
 
 
 def menu_keyboard(owner: bool = False) -> dict:
-    rows = MENU[:-1] + [MENU[-1] + (OWNER_MENU if owner else [])]
+    rows = MENU[:-1] + [MENU[-1] + (OWNER_MENU if owner else []), CLOSE_MENU]
     return {"keyboard": [[{"text": label} for label, _ in row] for row in rows], "resize_keyboard": True, "is_persistent": True,
             "input_field_placeholder": "Tryck på en knapp eller klistra in en länk"}
 
@@ -3077,7 +3078,7 @@ def commands_text(cfg: dict) -> str:
     return "\n".join([
         "<b>🤖 Styr boten med knappar</b>",
         "Du behöver inte kunna några kommandon. Tryck på en knapp här under, så öppnas boten privat – tryck <b>Starta</b> "
-        "första gången. Knapparna finns sedan alltid längst ner i chatten med boten, och det du får där ser bara du.",
+        "första gången. Knapparna finns sedan längst ner i chatten med boten, och det du får där ser bara du.",
         "",
         "🔔 <b>Ny bevakning</b> – välj märke, storlek och maxpris, så får du annonserna direkt",
         "💰 <b>Prischeck</b> – vad ett plagg kostar på Vinted just nu",
@@ -3087,6 +3088,7 @@ def commands_text(cfg: dict) -> str:
         "💸 <b>Sålt ett plagg</b> – bokför det, och visa det på topplistan om du vill",
         "",
         "💡 Klistra in en Vinted-länk till boten, så får du välja vad du vill göra med den.",
+        "✖️ Är knapparna i vägen? Tryck <b>Stäng menyn</b>. De kommer tillbaka när du skriver /meny.",
         "",
         "<b>Vill du hellre skriva?</b>",
         "<blockquote expandable><b>Privat till boten</b>"] + command_lines("privat") + [
@@ -3542,6 +3544,7 @@ class LegitListener(BookMenu):
         self.username = ""                       # bottens användarnamn, för /legit@annanbot
         self.errors = 0                          # fel i rad från Telegram – väntar längre och längre
         self.members: dict = {}                  # person -> (är med i gruppen, när det kollades)
+        self._menu_closed: set[str] = set()      # privata chatter där knapparna längst ner är stängda
         self._owner_id = ""                      # ägaren får en egen knapp i menyn
         self.last_command: dict = {}             # person -> senaste /bevaka m.fl. (spamskydd)
         self.admins: dict = {}                   # person -> (är admin i gruppen, när det kollades)
@@ -3879,6 +3882,8 @@ class LegitListener(BookMenu):
         private = (msg.get("chat") or {}).get("type") == "private"
         user_id = (msg.get("from") or {}).get("id")
         self._owner_id = self.owner(store)
+        if private:
+            self.menu_state(chat, store, command)
         if private and command and command != "/start" and isinstance(user_id, int):
             store.set_setting(f"flow:{user_id}", "")  # ett kommando avbryter det som knapparna väntade på
         if private and command in ("/lank", "/länk", "/betalinfo", "/tiktok") and str(user_id) == self.owner(store):
@@ -4036,7 +4041,7 @@ class LegitListener(BookMenu):
             payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
         if buttons:
             payload["reply_markup"] = {"inline_keyboard": buttons}
-        elif menu:
+        elif menu and str(chat) not in self._menu_closed:
             payload["reply_markup"] = menu_keyboard(bool(self._owner_id) and str(chat) == self._owner_id)
         try:
             self.tg("sendMessage", payload)
@@ -5002,12 +5007,33 @@ class LegitListener(BookMenu):
         title, text = MENU_ASKS[what]
         self.reply(chat, None, Message(title, [text], "", buttons=[[{"text": "✖️ Avbryt", "callback_data": "b:avbryt"}]]))
 
+    def close_menu(self, chat: str, store: "Store") -> None:
+        """Tar bort knapparna längst ner. De kommer tillbaka med /meny – även efter att boten startat om."""
+        store.set_setting(f"menu:closed:{chat}", "1")
+        self._menu_closed.add(chat)
+        try:
+            self.tg("sendMessage", {"chat_id": chat, "parse_mode": "HTML", "reply_markup": {"remove_keyboard": True},
+                                    "text": "<b>✖️ Menyn är stängd</b>\nTryck på /meny när du vill ha tillbaka knapparna. "
+                                            "Dina bevakningar fortsätter som vanligt."})
+        except (NotifyError, OSError):
+            pass
+
+    def menu_state(self, chat: str, store: "Store", command: str = "") -> None:
+        """Är knapparna stängda i den privata chatten? /meny och /start öppnar dem igen."""
+        closed = bool(store.get_setting(f"menu:closed:{chat}"))
+        if closed and command in ("/meny", "/start"):
+            store.set_setting(f"menu:closed:{chat}", "")
+            closed = False
+        (self._menu_closed.add if closed else self._menu_closed.discard)(chat)
+
     def menu_action(self, action: str, user: dict, chat: str, store: "Store") -> None:
         user_id = user.get("id")
         if not isinstance(user_id, int):
             return
         self.set_flow(user_id, store)
-        if action in ("bevakningar", "foljer", "topplista", "ansokningar", "discord", "prenumeration", "lank", "betalinfo", "hjalp"):
+        if action == "stang":
+            self.close_menu(chat, store)
+        elif action in ("bevakningar", "foljer", "topplista", "ansokningar", "discord", "prenumeration", "lank", "betalinfo", "hjalp"):
             self.run_command("/" + action, user, chat, store)
         elif not self.is_member(store, user_id) and str(user_id) != self.owner(store):
             self.run_command("/hjalp", user, chat, store)  # inte medlem: samma svar som för kommandon
@@ -5178,6 +5204,7 @@ class LegitListener(BookMenu):
             self.answer(query, "")
             return
         self._owner_id = self.owner(store)
+        self.menu_state(chat, store)
         kind, _, value = data[2:].partition(":")
         if data.startswith("m:"):
             if kind == "bort":
@@ -5320,7 +5347,7 @@ class LegitListener(BookMenu):
                          "link_preview_options": {"is_disabled": True}}
         if buttons:
             payload["reply_markup"] = {"inline_keyboard": buttons}
-        elif not str(chat).startswith("-"):  # privat: knapparna längst ner hänger med
+        elif not str(chat).startswith("-") and str(chat) not in self._menu_closed:  # privat: knapparna längst ner hänger med
             payload["reply_markup"] = menu_keyboard(bool(self._owner_id) and str(chat) == self._owner_id)
         if reply_to:
             payload["reply_parameters"] = {"message_id": reply_to, "allow_sending_without_reply": True}
