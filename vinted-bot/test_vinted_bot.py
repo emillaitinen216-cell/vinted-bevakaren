@@ -3642,6 +3642,30 @@ class WatchEverythingTests(unittest.TestCase):
         self.bot.maybe_bargain(cheap[2], self.search)
         self.assertEqual(private(), [("7", "Nudie 1"), ("7", "Nudie 3")])
 
+    def test_lost_private_message_is_sent_next_run(self):
+        self.store.add_watch(7, "Nudie", [], 200, "allt")
+        self.look(self.nudie(1, 150))
+        real, broken = vb.TelegramNotifier.send_private, vb.urllib.error.URLError(ConnectionResetError(104, "reset"))
+        with mock.patch.object(vb.TelegramNotifier, "send_private", side_effect=broken):
+            self.assertEqual(self.look(self.nudie(2, 120), self.nudie(1, 150)), [])
+        self.assertEqual([m.chat for _, m in self.store.pending()], ["7"])
+        with mock.patch.object(vb.TelegramNotifier, "send_private", side_effect=broken):
+            self.bot.flush_pending()                                           # fortfarande nere: ligger kvar
+        self.assertEqual(len(self.store.pending()), 1)
+        self.sent.clear()
+        with mock.patch.object(vb.TelegramNotifier, "send_private", real):
+            self.bot.flush_pending()
+        self.assertEqual([p["chat_id"] for p in self.sent], ["7"])               # till medlemmen, aldrig till gruppen
+        self.assertEqual(self.store.pending(), [])
+
+    def test_blocked_or_uncertain_private_message_is_not_kept(self):
+        for error in (vb.NotifyError(403, "Forbidden: bot was blocked"), TimeoutError()):
+            self.assertFalse(self.bot.keep_for_later(vb.Message("x", [], ""), error, "7"))
+        self.store.add_pending(vb.Message("x", [], "https://www.vinted.se/", chat="7"))
+        with mock.patch.object(vb.TelegramNotifier, "send_private", side_effect=vb.NotifyError(403, "blocked")):
+            self.bot.flush_pending()
+        self.assertEqual(self.store.pending(), [])
+
     def test_burst_is_capped_with_a_link_to_the_rest(self):
         self.store.add_watch(7, "Nudie", [], 200, "allt")
         self.look(self.nudie(1, 150))

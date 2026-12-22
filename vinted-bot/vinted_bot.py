@@ -699,6 +699,7 @@ class Message:
     buttons: list | None = None         # egna knappar i stället för "Öppna på Vinted"
     silent: bool = False                # utan ljud (kopian i märkesfliken)
     topic_only: bool = False            # bara i ämnet: finns det inte (än) skickas inget, inte heller i General
+    chat: str | None = None             # medlemmens privata chatt, för en bevakning som väntar på att skickas igen
 
 
 def topic_for(tags: list[str], cfg: dict) -> str | None:
@@ -1157,6 +1158,11 @@ def temporary_error(e: Exception) -> bool:
     """Nätverksfel, för många anrop eller fel hos Telegram – värt att försöka igen senare."""
     return isinstance(e, (OSError, http.client.HTTPException)) or (
         isinstance(e, NotifyError) and (e.status == 429 or e.status >= 500))
+
+
+def never_arrived(e: Exception) -> bool:
+    """Kom meddelandet säkert inte fram, fast det kan gå senare? (Vid timeout i svaret kan det ha kommit fram ändå.)"""
+    return isinstance(e, urllib.error.URLError) or (isinstance(e, NotifyError) and temporary_error(e))
 
 
 class TelegramNotifier:
@@ -6380,7 +6386,17 @@ class Bot:
                 try:
                     notifier._deliver(copy)
                 except Exception as e:  # kopian får aldrig stoppa något annat
+                    if self.keep_for_later(copy, e):
+                        continue
                     log.warning("Telegram: kunde inte lägga fyndet i märkesfliken (%s)", type(e).__name__)
+
+    def keep_for_later(self, msg: Message, e: Exception, chat: str | None = None) -> bool:
+        """Nåddes inte Telegram: spara meddelandet, så skickas det nästa körning."""
+        if not self.store or not never_arrived(e):
+            return False
+        self.store.add_pending(replace(msg, chat=chat))
+        log.info("Telegram nåddes inte (%s) – skickar meddelandet nästa körning.", type(e).__name__)
+        return True
 
     def notify_watchers(self, deal: Deal, msg: Message, bargain: bool = False) -> int:
         """Skickar fyndet privat till dem som bevakar märket/storleken (/bevaka). bargain: ett billigt plagg med liten vinst –
@@ -6416,8 +6432,14 @@ class Bot:
             except NotifyError as e:
                 if e.status == 403 or "chat not found" in e.description.lower():
                     self.store.pause_watches(user_id)  # har stoppat boten – inga fler försök
+                if self.keep_for_later(private, e, str(user_id)):
+                    sent += 1
+                    continue
                 log.warning("Kunde inte skicka en bevakning (%s)", e.status)
             except Exception as e:  # ett konstigt fel för en person får inte stoppa de andra
+                if self.keep_for_later(private, e, str(user_id)):
+                    sent += 1
+                    continue
                 log.warning("Kunde inte skicka en bevakning (%s)", type(e).__name__)
         return sent
 
@@ -6441,8 +6463,21 @@ class Bot:
         if waiting:
             log.info("Skickar %d notis(er) som inte kom fram förra gången.", len(waiting))
         for pid, msg in waiting:
-            if self._deliver(msg):
+            if msg.chat:
+                if self.send_waiting_private(msg):
+                    self.store.delete_pending(pid)
+            elif self._deliver(msg):
                 self.store.delete_pending(pid)  # annars nytt försök nästa körning (högst ett dygn)
+
+    def send_waiting_private(self, msg: Message) -> bool:
+        """En medlems bevakning som inte kom fram. False = försök igen nästa körning."""
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        try:
+            if tg and tg.is_member(int(msg.chat)):
+                tg.send_private(msg.chat, msg)
+        except Exception as e:
+            return not never_arrived(e)
+        return True
 
     def _run_search_or_wait(self, search: Search, started: float) -> int:
         while True:
@@ -7732,8 +7767,11 @@ class Bot:
                     except NotifyError as e:
                         if e.status == 403 or "chat not found" in e.description.lower():
                             self.store.pause_watches(user_id)
-                        log.warning("Kunde inte skicka en privat bevakning (%s)", e.status)
+                        if not self.keep_for_later(msg, e, str(user_id)):
+                            log.warning("Kunde inte skicka en privat bevakning (%s)", e.status)
                     except Exception as e:
+                        if self.keep_for_later(msg, e, str(user_id)):
+                            continue
                         log.warning("Kunde inte skicka en privat bevakning (%s)", type(e).__name__)
             if first:
                 self.store.set_initialized(name)

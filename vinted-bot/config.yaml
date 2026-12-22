@@ -153,6 +153,8 @@ brand_topics: true
 
 # Sällsynta märken delar flik i stället för att få en var (märke i en sökning: flikens namn).
 brand_groups:
+  Army: Militärjackor
+  US Army: Militärjackor
   Naked & Famous: Selvedge-denim
   Samurai: Selvedge-denim
   Momotaro: Selvedge-denim
@@ -493,10 +495,13 @@ searches:
     catalog: [1206]
     tags: [Fältjacka]
     max_price: 550
-    min_profit: 180
+    min_profit: 130
     brands:
       Ralph Lauren: 1000    # median ~1 200 kr
       Lauren Ralph Lauren: ignorera
+      Army: 390             # militärjackor, median ~400 kr, undre kvartil ~200 kr
+      US Army: 390
+      Tommy Hilfiger: 340   # median ~360 kr, undre kvartil ~255 kr
       Chaps: ignorera
       Stone Island: {resale: 2000, max_price: 1100, suspicious_below: 500}
       "C.P. Company": {resale: 1600, max_price: 900,  suspicious_below: 400}
@@ -601,7 +606,7 @@ searches:
     tags: [Jacka]
     min_price: 320
     max_price: 1470
-    min_profit: 840
+    min_profit: 600       # 840 släppte bara igenom ett par i veckan
     suspicious_below: 630   # goggle-jackan är bland det mest kopierade – kolla linserna och etiketterna
     brands:
       "C.P. Company": 1770  # median ~1 970 kr, undre kvartil ~1 060 kr
@@ -739,7 +744,7 @@ searches:
     tags: [Tröja]
     min_price: 220
     max_price: 960
-    min_profit: 380
+    min_profit: 300
     suspicious_below: 500   # kolla filtmärket och QR/NFC-etiketten
     brands:
       Moncler: 1160         # median ~1 290 kr, undre kvartil ~750 kr
@@ -994,7 +999,7 @@ searches:
     tags: [Tröja]
     min_price: 30
     max_price: 90
-    min_profit: 115         # billigt märke: ~175 nya tröjor och hoodies per dygn, median ~215 kr
+    min_profit: 100         # billigt märke: ~175 nya tröjor och hoodies per dygn, median ~215 kr
     brands:
       Superdry: 230
 
