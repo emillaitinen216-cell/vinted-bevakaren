@@ -984,6 +984,27 @@ searches:
       pile: 100
       r1: 100
 
+  # Mätta i två dygn i december 2026 (marken_koll.py): så många av de billiga såldes medan mätningen pågick.
+  - name: Tommy Hilfiger jackor
+    query: tommy hilfiger
+    catalog: [1206]
+    tags: [Jacka]
+    min_price: 60
+    max_price: 240
+    min_profit: 110
+    brands:
+      Tommy Hilfiger: 410   # median ~440 kr, undre kvartil ~240 kr; 5 av 32 såldes
+
+  - name: Helly Hansen jackor
+    query: helly hansen
+    catalog: [1206]
+    tags: [Jacka]
+    min_price: 50
+    max_price: 190
+    min_profit: 90
+    brands:
+      Helly Hansen: 330     # median ~360 kr, undre kvartil ~240 kr; 6 av 32 såldes
+
   - name: Colmar dunjackor
     query: colmar
     catalog: [2536, 2051]
@@ -1096,3 +1117,37 @@ searches:
     premium_keywords:
       tabi: 600
 
+  - name: Timberland skor
+    query: timberland
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 100
+    max_price: 430
+    min_profit: 150
+    brands:
+      Timberland: 640       # median ~735 kr, undre kvartil ~420 kr; 14 av 56 såldes
+
+  - name: Ugg skor
+    query: ugg
+    catalog: [1231]
+    tags: [Skor]
+    min_price: 200
+    max_price: 620
+    min_profit: 200
+    suspicious_below: 350   # kopieras – kolla etiketten med QR-kod och fårskinnet
+    brands:
+      UGG: 880              # median ~1 000 kr, undre kvartil ~460 kr; 4 av 8 såldes
+
+  - name: Jordan 4
+    query: jordan 4
+    catalog: [1231]
+    tags: [Skor]
+    require_keywords: [jordan 4, jordans 4, jordany 4, retro 4, aj4, aj 4]
+    min_price: 300          # under det är det nästan alltid kopior
+    max_price: 720
+    min_profit: 250
+    suspicious_below: 600   # hör till det mest kopierade som finns
+    exclude_keywords: [gs, ps, td, toddler, custom, endast kartong, bara kartong, only box, box only]
+    brands:
+      Jordan: 950           # median ~1 090 kr, undre kvartil ~650 kr; 6 av 21 såldes
+      Nike: 950

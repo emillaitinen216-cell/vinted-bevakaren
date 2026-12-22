@@ -1880,7 +1880,7 @@ class GroupFeatureTests(unittest.TestCase):
         self.assertIn("Moncler ⚡", text)
         self.assertIn("Stone Island ⚡", text)
         self.assertIn("Abercrombie &amp; Fitch", text)
-        self.assertIn("<b>Skor:</b> Lanvin, Maison Margiela, Nike Shox, Valentino", text)  # modellsökningar visas med modellen
+        self.assertIn("<b>Skor:</b> Jordan 4, Lanvin, Maison Margiela, Nike Shox, Timberland, UGG, Valentino", text)  # modellsökningar visas med modellen
         self.assertIn("Nike Shox", text)
         self.assertNotIn("Maison Martin Margiela", text)         # alias visas inte för sig
         self.assertNotIn("Burberrys", text)
@@ -2590,7 +2590,7 @@ class ButtonMenuTests(unittest.TestCase):
     def test_every_brand_button_matches_the_group(self):
         for brand in self.listener.watch_brands():
             self.assertLessEqual(len(f"b:m:{brand}".encode()), 60)
-            if brand != "Nike":                                                    # gruppen har bara Nike Shox
+            if brand not in ("Nike", "Jordan"):                                    # gruppen har bara Nike Shox och Jordan 4
                 self.assertTrue(vb.covered_by_group(brand, self.searches), brand)
 
     def test_lists_have_delete_buttons(self):
