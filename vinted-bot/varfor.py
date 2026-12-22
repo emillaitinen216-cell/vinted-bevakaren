@@ -52,6 +52,17 @@ def main(names: list[str], pages: int = 2) -> int:
             print("  andra märken (antal, lägre fjärdedel/mitten): " + ", ".join(
                 f"{b} {n} st {p[len(p) // 4]:.0f}/{p[len(p) // 2]:.0f}" for n, b, p in top))
         print(f"  fynd vid vinstkrav (nu {search.min_profit:.0f}): " + ", ".join(f"{k}: {n}" for k, n in levels.items()))
+        fate, left = Counter(), [i for i in items.values() if vb.evaluate(i, search, cfg)[0]][:12]
+        for i in left:  # samma koll som boten gör på annonssidan innan fyndet skickas
+            time.sleep(random.uniform(1, 2))
+            try:
+                body = client.fetch_listing_page(i.id)
+                page = vb.parse_listing(body, client.base, i.id) if body else None
+                fate["borta" if body is None else "oläslig" if not page else f"inte herr {page.catalog_ids[:3]}"
+                     if not vb.is_mens(page, cfg) else "såld" if page.sold else "skickas"] += 1
+            except Exception as e:
+                fate[type(e).__name__] += 1
+        print(f"  annonssidan för {len(left)} fynd: " + ", ".join(f"{k}: {n}" for k, n in fate.items()))
         near = [i for i in items.values() if vb.evaluate(i, search, cfg)[1].startswith(("vinst", "ROI"))]
         for i in sorted(near, key=lambda i: i.price)[:4]:
             print(f"    {i.price:.0f} kr {i.condition} | {i.title[:60]} | {vb.evaluate(i, search, cfg)[1]}")
