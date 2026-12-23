@@ -79,6 +79,25 @@ def payments(db: sqlite3.Connection, price: int = 150, reduced: int = 75) -> lis
     return sorted(out, key=lambda p: p["tid"], reverse=True)
 
 
+def old_listings(db: sqlite3.Connection, now: int, hours: int = 30) -> list[dict]:
+    """Per timme: annonser som boten såg för första gången och fynd den skickade, och hur många av dem som är äldre
+    än ett dygn. Vinteds annonsnummer stiger, så allt under gårdagens nummer är gammalt. Många gamla = Vinted
+    visade inte de nyaste först."""
+    out = []
+    for back in range(hours, 0, -1):
+        start, end = now - back * 3600, now - (back - 1) * 3600
+        ids = sorted(i for (i,) in db.execute("SELECT item_id FROM seen WHERE first_seen BETWEEN ? AND ?",
+                                              (start - DAY - 6 * 3600, start - DAY)))
+        if not ids:
+            continue
+        limit = ids[len(ids) // 2]
+        new = [i for (i,) in db.execute("SELECT item_id FROM seen WHERE first_seen >= ? AND first_seen < ?", (start, end))]
+        sent = [i for (i,) in db.execute("SELECT DISTINCT item_id FROM deals WHERE ts >= ? AND ts < ?", (start, end))]
+        out.append({"tid": start, "nya": len(new), "gamla": sum(i < limit for i in new),
+                    "fynd": len(sent), "gamla_fynd": sum(i < limit for i in sent)})
+    return out
+
+
 def panel(db: sqlite3.Connection, now: int) -> dict:
     """Läget just nu till ägarens kontrollpanel: fynd per timme och dag, senaste fynden, vad som väntar på svar
     och botens egna felräknare. Inga namn, chatt-id:n eller länkar till medlemmar."""
@@ -134,6 +153,7 @@ def panel(db: sqlite3.Connection, now: int) -> dict:
         "spärrad_varv": int(setting("health:blocked") or 0),
         "jobbfel": {key[11:]: int(value) for key, value in
                     rows("SELECT key, value FROM settings WHERE key LIKE 'health:job:%'") if str(value).isdigit() and int(value)},
+        "gamla_annonser": old_listings(db, now),
         "kort_kollat": int(float(setting("stripe:checked") or 0)),
     }
 
