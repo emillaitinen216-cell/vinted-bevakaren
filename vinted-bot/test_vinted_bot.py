@@ -327,6 +327,20 @@ class BotTests(unittest.TestCase):
         self.client.pages = {1: [item(id=1, price=140, total=154.5)]}
         self.assertEqual(self.bot.run_search(self.search), 0)
 
+    def test_exchange_rate_is_not_a_price_drop(self):
+        self.client.pages = {1: [item(id=1, price=200, total=218)]}
+        self.bot.run_search(self.search)                # första körningen, tyst
+        self.search.min_profit = -1000                  # skulle ha blivit ett fynd om den granskades om
+        for price in (199, 197.5, 194, 190.5, 187):     # någon krona per natt, tillsammans mer än 3 %
+            self.client.pages = {1: [item(id=1, price=price, total=price * 1.09)]}
+            self.assertEqual(self.bot.run_search(self.search), 0)
+        self.assertEqual(self.bot.store.seen_price(1, self.search.name), 187)
+        self.client.pages = {1: [item(id=1, price=250, total=270)]}     # höjt av säljaren: jämför ändå med det lägsta
+        self.assertEqual(self.bot.run_search(self.search), 0)
+        self.assertEqual(self.bot.store.seen_price(1, self.search.name), 187)
+        self.client.pages = {1: [item(id=1, price=170, total=185)]}     # en riktig sänkning
+        self.assertEqual(self.bot.run_search(self.search), 1)
+
     def test_pages_further_when_whole_page_is_new(self):
         self.client.pages = {1: [item(id=1)]}
         self.bot.run_search(self.search)
@@ -3542,6 +3556,9 @@ class TuneAndFollowTests(unittest.TestCase):
             self.assertEqual(bot.check_follows(), 2)
             self.assertIn("📉 Prissänkt: 1 200 → 900 kr", sent[0]["text"])
             self.assertEqual(bot.check_follows(), 0)                   # kollas igen först om en halvtimme
+            self.store.db.execute("UPDATE follows SET checked = 0")
+            client.body = listing_page(42, price="895.00")
+            self.assertEqual(bot.check_follows(), 0)                   # bara växelkursen
             self.store.db.execute("UPDATE follows SET checked = 0")
             client.body = sold_page(42)
             self.assertEqual(bot.check_follows(), 2)

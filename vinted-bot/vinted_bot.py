@@ -1187,6 +1187,12 @@ def member_status_ok(info: dict) -> bool:
     return status in ("creator", "administrator", "member") or (status == "restricted" and bool(info.get("is_member")))
 
 
+def price_cut(old: float, new: float) -> bool:
+    """Har säljaren sänkt priset? Minst 3 %: annonser från andra länder ändras någon krona när Vinted räknar om
+    växelkursen (varje natt), och då är det inte en prissänkning."""
+    return old - new > max(0.5, old * 0.03)
+
+
 def temporary_error(e: Exception) -> bool:
     """Nätverksfel, för många anrop eller fel hos Telegram – värt att försöka igen senare."""
     return isinstance(e, (OSError, http.client.HTTPException)) or (
@@ -2199,9 +2205,12 @@ class Store:
         self.db.execute("INSERT OR REPLACE INTO seen_by VALUES (?, ?, ?, ?)", (search, item_id, price, now))
         self.db.commit()
 
-    def touch(self, search: str, item_ids: list[int]) -> None:
-        """Annonserna syns fortfarande: förnya last_seen så att prune() inte glömmer dem (och skickar dem igen)."""
+    def touch(self, search: str, item_ids: list[int], prices: dict[int, float] | None = None) -> None:
+        """Annonserna syns fortfarande: förnya last_seen så att prune() inte glömmer dem (och skickar dem igen).
+        prices: nya priser att jämföra med nästa gång."""
         now = int(time.time())
+        self.db.executemany("UPDATE seen_by SET price = ? WHERE search = ? AND item_id = ? AND price != ?",
+                            [(p, search, i, p) for i, p in (prices or {}).items()])
         self.db.executemany("UPDATE seen_by SET last_seen = ? WHERE search = ? AND item_id = ?",
                             [(now, search, i) for i in item_ids])
         self.db.executemany("UPDATE seen SET last_seen = ? WHERE item_id = ?", [(now, i) for i in item_ids])
@@ -2481,6 +2490,10 @@ class Store:
         self.db.execute("UPDATE sent SET status = 'RADERAD' WHERE chat_id = ? AND message_id = ?", (chat_id, message_id))
         self.db.commit()
 
+    # 23/12 2026 kl. 04.12–04.53: växelkursen ändrades och 200 gamla annonser skickades som prissänkta. De säger
+    # inget om hur snabbt fynden säljs, så de räknas inte i statistiken och självjusteringen.
+    NOT_ODD = "NOT (d.ts BETWEEN 1797995520 AND 1797997980)"
+
     def deal_outcomes(self, since: int) -> list[tuple]:
         """(sökning, märke, vinst, status, sekunder till såld) per fynd sedan since. Bara fynd vars inlägg finns
         kvar i sent – för de andra går det inte att veta om de såldes."""
@@ -2488,7 +2501,7 @@ class Store:
             "SELECT d.search, d.brand, MAX(d.profit), "
             "(SELECT s.status FROM sent s WHERE s.item_id = d.item_id AND s.status IS NOT NULL "
             "ORDER BY s.status = 'SÅLD' DESC LIMIT 1), (SELECT MIN(s.sold_after) FROM sent s WHERE s.item_id = d.item_id AND s.status = 'SÅLD') "
-            "FROM deals d WHERE d.ts >= ? AND EXISTS (SELECT 1 FROM sent s WHERE s.item_id = d.item_id) "
+            f"FROM deals d WHERE d.ts >= ? AND {self.NOT_ODD} AND EXISTS (SELECT 1 FROM sent s WHERE s.item_id = d.item_id) "
             "GROUP BY d.item_id", (since,)).fetchall()
 
     def search_outcomes(self, search: str, since: int, until: int) -> tuple[int, int, float | None]:
@@ -2496,7 +2509,7 @@ class Store:
         Annonser som säljaren tagit bort, och fynd vars inlägg inte finns kvar i sent, räknas inte – det går inte
         att veta om de såldes."""
         items = [r[0] for r in self.db.execute(
-            "SELECT DISTINCT item_id FROM deals d WHERE search = ? AND ts >= ? AND ts < ? "
+            f"SELECT DISTINCT item_id FROM deals d WHERE search = ? AND ts >= ? AND ts < ? AND {self.NOT_ODD} "
             "AND EXISTS (SELECT 1 FROM sent s WHERE s.item_id = d.item_id) AND NOT EXISTS "
             "(SELECT 1 FROM sent s WHERE s.item_id = d.item_id AND s.status = 'BORTTAGEN')", (search, since, until))]
         sold = sorted(r[0] for r in self.db.execute(
@@ -6315,12 +6328,14 @@ class Bot:
                 self._pause()
             items = self.client.fetch(search, page)
             new = 0
-            still_there = []
+            still_there, rates = [], {}
             for item in items:
                 prev = None if self.dry_run else self.store.seen_price(item.id, search.name)
-                dropped = prev is not None and item.price < prev - 0.5
+                dropped = prev is not None and price_cut(prev, item.price)
                 if prev is not None and not dropped:
                     still_there.append(item.id)
+                    if not price_cut(item.price, prev):  # bara växelkursen: följ med, så att det inte läggs på hög
+                        rates[item.id] = item.price
                     continue
                 new += prev is None
                 if not self.dry_run:
@@ -6350,7 +6365,7 @@ class Bot:
                 self.notify(deal, topic_for(search.tags, self.cfg))
                 found += 1
             if still_there:
-                self.store.touch(search.name, still_there)
+                self.store.touch(search.name, still_there, rates)
             # Var alla annonser på sidan nya kan fler ha tillkommit sedan förra varvet – bläddra vidare.
             if self.dry_run or silent or not items or new < len(items):
                 break
@@ -7845,8 +7860,8 @@ class Bot:
             many: dict[int, int] = {}  # person -> skickade den här gången
             for it in items:
                 prev = self.store.seen_price(it.id, name)
-                if prev is not None and it.price >= prev - 0.5:
-                    self.store.touch(name, [it.id])
+                if prev is not None and not price_cut(prev, it.price):
+                    self.store.touch(name, [it.id], {} if price_cut(it.price, prev) else {it.id: it.price})
                     continue
                 self.store.mark_seen(it.id, it.price, name)
                 if first:
@@ -7930,7 +7945,7 @@ class Bot:
                     continue  # har lämnat gruppen – bara för medlemmar
                 if gone:
                     msg = Message("❌ Annonsen du följer är såld", [title or "", "Den är borttagen från dina följda annonser."], url)
-                elif price is not None and old is not None and price < old - 0.5:
+                elif price is not None and old is not None and price_cut(old, price):
                     msg = Message(f"📉 Prissänkt: {money(old)} → {money(price)} kr", [title or "",
                                   f"Sänkt med {money(old - price)} kr. Skynda dig om du vill ha den!"], url)
                 else:
