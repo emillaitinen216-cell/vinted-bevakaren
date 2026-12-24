@@ -1,6 +1,7 @@
 """Varför ett märke får få fynd: hämtar de nyaste annonserna och räknar vad de sorteras bort på.
 
     python varfor.py "Superdry" "Field jacket"      # delar av sökningarnas namn i config.yaml; en siffra = antal sidor
+    python varfor.py "ord:stickad tröja" "kategori:79"   # en privat bevakning, och underkategorierna
 
 Bara öppna annonsuppgifter. Sista raden visar hur många fynd olika vinstkrav hade gett.
 """
@@ -28,9 +29,45 @@ def tally(items: list, search, cfg: dict) -> tuple[Counter, dict[int, int]]:
     return why, levels
 
 
+def private_words(query: str, client, cfg: dict, searches: list, pages: int) -> None:
+    """Vad en privat bevakning (/bevaka) ser: hur många annonser Vinted ger, och hur många som har orden i titeln."""
+    catalogs = sorted({c for s in searches for c in s.catalog_ids})
+    search = vb.build_search({"name": "ord", "query": query, "catalog": catalogs, "resale": 1, "max_price": 1_000_000,
+                              "min_profit": 0}, cfg)
+    items = {}
+    for page in range(1, pages + 1):
+        items |= {i.id: i for i in client.fetch(search, page, price_cap=False)}
+        time.sleep(random.uniform(1.5, 3))
+    hits = [i for i in items.values() if vb.watch_matches(query, [], i)]
+    print(f"\n== ord ”{query}”: {len(items)} annonser, {len(hits)} har orden, {sum(i.price <= 150 for i in items.values())} "
+          f"kostar högst 150 kr (av dem {sum(i.price <= 150 for i in hits)} med orden)")
+    print("  vanligaste orden: " + ", ".join(f"{w} {n}" for w, n in Counter(
+        w for i in items.values() for w in set(vb.words(i.title))).most_common(60)))
+    for i in list(items.values())[:25]:
+        print(f"    {i.price:.0f} kr {i.size} | {i.brand} | {i.title[:70]}")
+
+
+def categories(client, parent: int) -> None:
+    """Underkategorierna till en kategori, så som Vinteds sida anger dem."""
+    for url in (f"/catalog?catalog[]={parent}", "/catalog"):
+        text = client.session.get(client.base + url, timeout=client.timeout).text.replace('\\"', '"')
+        found = dict(re.findall(r'"id":(\d+),"title":"([^"]{2,60})"', text))
+        print(f"\n== kategorier i {url}: {len(found)} st, {len(text)} tecken")
+        at = text.find(f'"id":{parent},')
+        print("  " + re.sub(r'"(url|photo|icon|code)[^,]*,', "", text[at:at + 6000])[:3500] if at >= 0 else "  hittar inte kategorin")
+        time.sleep(2)
+
+
 def main(names: list[str], pages: int = 2) -> int:
     cfg, searches = vb.load_config(Path(vb.HERE / "config.yaml"))
     client = vb.VintedClient(cfg["domain"], cfg["currency"], cfg["impersonate"])
+    for name in [n for n in names if n.startswith(("ord:", "kategori:"))]:
+        names.remove(name)
+        kind, value = name.split(":", 1)
+        try:
+            private_words(value.strip(), client, cfg, searches, pages) if kind == "ord" else categories(client, int(value))
+        except Exception as e:
+            print(f"{name}: {type(e).__name__} {e}")
     for search in (s for s in searches if any(n.lower() in s.name.lower() for n in names)):
         items = {}
         try:
