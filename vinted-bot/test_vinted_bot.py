@@ -3772,6 +3772,48 @@ class WatchEverythingTests(unittest.TestCase):
             self.bot.flush_pending()
         self.assertEqual(self.store.pending(), [])
 
+    def test_garment_without_a_brand_uses_the_category(self):
+        """"Stickade tröjor" gav aldrig något: ingen säljare skriver just de orden."""
+        self.store.add_watch(7, "Stickade tröjor", ["m", "l"], 150, "allt")
+        self.store.add_watch(8, "stickad tröja", [], 150, "allt")                    # samma sak: en gemensam sökning
+        knit = lambda i, title, **kw: item(id=i, brand="Zara", title=title, price=90, **kw)       # noqa: E731
+        with mock.patch.object(self.client, "fetch", wraps=self.client.fetch) as fetch:
+            self.assertEqual(self.look(knit(1, "Beige strik")), [])                   # börjar tyst
+        (search, _), kw = fetch.call_args
+        self.assertEqual((search.query, search.price_cap(), kw["price_cap"]), ("", 150, True))
+        self.assertIn(1815, search.catalog_ids)
+        self.assertNotIn(267, search.catalog_ids)
+        self.assertEqual(self.look(knit(2, "Sweter męski", size="M"), knit(3, "Lindbergh", size="S"),
+                                   knit(4, "Czarna bluza z kapturem", size="M"), knit(1, "Beige strik")),
+                         [("7", "Sweter męski"), ("8", "Sweter męski"), ("8", "Lindbergh")])
+
+    def test_garment_with_a_brand(self):
+        self.store.add_watch(7, "Superdry hoodies", [], 200, "allt")
+        dry = lambda i, brand: item(id=i, brand=brand, title="Grå luvtröja", price=90)            # noqa: E731
+        self.look(dry(1, "Superdry"))
+        self.assertEqual(self.look(dry(2, "Superdry"), dry(3, "Zara"), dry(1, "Superdry")), [("7", "Grå luvtröja")])
+
+    def test_split_garment(self):
+        for query, want in {"Stickade tröjor": ("stickade tröjor", ""), "kabelstickad tröja": ("stickade tröjor", ""),
+                            "Superdry hoodie": ("hoodies", "superdry"), "T-shirts": ("t-shirts", ""),
+                            "Moncler": (None, "moncler"), "Tommy Jeans": (None, "tommy jeans"), "Polo Ralph Lauren": (None, "polo ralph lauren"),
+                            "svarta jeans": ("jeans", "svarta"), "Stone Island jacka": ("jackor", "stone island")}.items():
+            garment, rest = vb.split_garment(query)
+            self.assertEqual((garment and garment.name, rest), want, query)
+        self.assertTrue(vb.watch_matches("svarta jeans", [], item(brand="Levi's", title="Svart jeans")))
+        self.assertFalse(vb.watch_matches("Diesel jeans", [], item(brand="Levi's", title="Svart jeans")))
+
+    def test_watch_without_hits_is_told_once(self):
+        self.store.add_watch(7, "Moncler rymddräkt", [], 200, "allt")
+        other = item(id=50, brand="Diesel", title="Byxor")
+        self.look(other)
+        self.assertIn("Inga träffar på", self.sent[0]["text"])
+        self.look(other)
+        self.assertEqual(self.sent, [])
+        import export_stats
+        got = export_stats.private_wait(self.store.db, int(time.time()))
+        self.assertEqual((got["sökningar"], got["utan_träffar"]), (1, 1))
+
     def test_burst_is_capped_with_a_link_to_the_rest(self):
         self.store.add_watch(7, "Nudie", [], 200, "allt")
         self.look(self.nudie(1, 150))

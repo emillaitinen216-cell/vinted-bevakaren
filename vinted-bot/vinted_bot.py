@@ -3005,10 +3005,76 @@ def watch_mode_buttons(watch_id: int, number: int | None = None) -> list[dict]:
             {"text": f"{before}🎯 Bara bra fynd", "callback_data": f"watch:fynd:{watch_id}"}]
 
 
-def watch_matches(query: str, sizes: list[str], item: Item) -> bool:
-    """Alla sökorden finns i märket eller titeln, och (om storlek angetts) storleken stämmer."""
-    found = set(words(f"{item.brand} {item.title}"))
-    if not all(w in found for w in words(query)):
+@dataclass(frozen=True)
+class Garment:
+    """Ett plagg som man kan bevaka utan märke: "stickade tröjor". Säljarna skriver "sweter", "strik" eller bara
+    "Tommy Hilfiger", så orden i titeln räcker inte – Vinteds egna kategorier avgör."""
+    name: str
+    pattern: re.Pattern                 # hur plagget skrivs (fold-ad text), i bevakningar och titlar
+    catalogs: tuple[int, ...]
+    exclude: re.Pattern | None = None   # annat som ligger i samma kategorier
+
+
+# Kategorierna under Herr på vinted.se, december 2026. Det mest bestämda plagget först.
+GARMENTS = [Garment(name, re.compile(rf"\b(?:{pattern})\b"), catalogs, re.compile(no) if no else None)
+            for name, pattern, catalogs, no in (
+    ("stickade tröjor", r"(?:\w*stickad[ea]?|stickat|sticka)(?: (?:troj(?:a|or|an)|plagg|sweaters?))?|stick(?:e|ade)?troj(?:a|or)|"
+                        r"knit(?:ted|wear)?(?: (?:sweaters?|jumpers?))?|strik(?:troje)?|neule|sweter|swetry",
+     (1811, 1813, 1814, 1815, 1825, 264, 265, 266),
+     r"bluza|kaptur|hood|huv(?:a|troj)|haettetroj|sweat ?shirt|college|crew ?sweat|fleece|polar|t ?shirt|tee\b|dres"),
+    ("koftor", r"kof(?:ta|tor|tan)|cardigans?", (266,), None),
+    ("hoodies", r"hoodies?|(?:huv|luv)troj(?:a|or)|sweat ?shirts?|collegetroj(?:a|or)", (267, 1812), None),
+    ("pikétröjor", r"pike(?:er|troj(?:a|or))?", (5492,), None),
+    ("tröjor", r"troj(?:a|or)|sweaters?|jumpers?", (79,), None),
+    ("dunjackor", r"dunjack(?:a|or)|puffers?|puffer ?jack(?:a|or|et)", (2536,), None),
+    ("jeansjackor", r"jeansjack(?:a|or)", (1224,), None),
+    ("bomberjackor", r"bomber(?:jack(?:a|or))?", (1223,), None),
+    ("fleecejackor", r"fleecejack(?:a|or)", (1858,), None),
+    ("vindjackor", r"vindjack(?:a|or)", (2551,), None),
+    ("västar", r"vast(?:ar)?", (2553,), None),
+    ("kappor", r"kapp(?:a|or)|(?:over)?rock(?:ar)?", (2051,), None),
+    ("jackor", r"jack(?:a|or)", (1206,), None),
+    ("jeans", r"jeans", (257,), None),
+    ("mjukisbyxor", r"mjukis(?:byx(?:a|or))?|joggers?", (1821,), None),
+    ("chinos", r"chinos?", (1820,), None),
+    ("byxor", r"byx(?:a|or)", (34,), None),
+    ("shorts", r"shorts", (80,), None),
+    ("skjortor", r"skjort(?:a|or)", (536,), None),
+    ("t-shirts", r"t ?shirt(?:s|ar)?|tees?|tisha", (77,), None),
+    ("kavajer", r"kavaj(?:er)?|blazers?", (1786,), None),
+    ("skor", r"skor", (1231,), None))]
+_JEANS_BRANDS = re.compile(r"\b(?:tommy|armani|versace|trussardi|calvin klein) jeans\b")  # märken, inte plagget jeans
+
+
+def split_garment(query: str) -> tuple[Garment | None, str]:
+    """"Superdry hoodies" -> (hoodies, "superdry"), "stickad tröja" -> (stickade tröjor, ""), "Moncler" -> (None, "moncler")."""
+    text = " ".join(words(query))
+    if not _JEANS_BRANDS.search(text):
+        for garment in GARMENTS:
+            if m := garment.pattern.search(text):
+                return garment, " ".join((text[:m.start()] + " " + text[m.end():]).split())
+    return None, text
+
+
+def _stem(word: str) -> str:
+    """"svarta", "svart" -> samma ord. Bara längre ord, så att korta märkesnamn inte blandas ihop."""
+    return re.sub(r"t?[ae]?$", "", word) if len(word) >= 5 else word
+
+
+def has_words(query: str, item: Item) -> bool:
+    found = {_stem(w) for w in words(f"{item.brand} {item.title}")}
+    return all(_stem(w) in found for w in words(query))
+
+
+def watch_matches(query: str, sizes: list[str], item: Item, garment: Garment | None = None) -> bool:
+    """Alla sökorden finns i märket eller titeln, och (om storlek angetts) storleken stämmer. Plagget får stå på ett
+    annat sätt än i bevakningen. garment: annonsen kommer från plaggets kategorier, då behöver det inte stå alls."""
+    kind, rest = split_garment(query)
+    if garment:
+        if not has_words(rest, item) or (garment.exclude and garment.exclude.search(" ".join(words(item.title)))):
+            return False
+    elif not has_words(query, item) and not (
+            kind and has_words(rest, item) and kind.pattern.search(" ".join(words(item.title)))):
         return False
     if not sizes:
         return True
@@ -3028,6 +3094,37 @@ def covered_by_group(query: str, searches: list[Search]) -> bool:
     q = squash(query)
     return any((r := s.rule_for(query)) and not r.skip and r is not s.other_brands
                and (not s.require or any(k in q for k in s.require)) for s in searches)
+
+
+@dataclass
+class PrivateSearch:
+    """En egen sökning åt en eller flera bevakningar som letar efter samma sak."""
+    key: str
+    query: str                          # texten som söks på Vinted
+    garment: Garment | None = None
+    cap: float | None = None            # bara plagg, inget märke: sök direkt med maxpriset
+    people: list[tuple] = field(default_factory=list)   # (person, bevakning, storlekar, maxpris, läge)
+
+
+def private_search(query: str, max_price: float | None, wants_all: bool) -> PrivateSearch:
+    garment, rest = split_garment(query)
+    if not garment or not (rest or wants_all):  # "bra fynd" utan märke: då säger mittpriset i hela kategorin ingenting
+        return PrivateSearch(" ".join(words(query)), query)
+    if rest:
+        return PrivateSearch(f"plagg {garment.name}: {rest}", rest, garment)
+    return PrivateSearch(f"plagg {garment.name}: max {max_price:g}", "", garment, max_price)
+
+
+def private_searches(store: "Store", searches: list[Search]) -> dict[str, PrivateSearch]:
+    """Bevakningarna som boten behöver söka efter själv. De andra får gruppens fynd."""
+    maxes, modes, found = store.watch_max_prices(), store.watch_modes(), {}
+    for watch_id, user_id, query, sizes in store.watches():
+        covered, mode, max_price = covered_by_group(query, searches), modes.get(watch_id), maxes.get(watch_id)
+        wants_all = watch_wants_all(mode, max_price, covered)
+        if not covered or wants_all:  # märken i gruppen: bara för "allt"
+            new = private_search(query, max_price, wants_all)
+            found.setdefault(new.key, new).people.append((user_id, query, sizes, max_price, mode))
+    return found
 
 
 # Alla kommandon på ett ställe: menyn i Telegram, /hjalp och fliken 🤖 Kommandon byggs av den här listan.
@@ -3183,7 +3280,7 @@ def watch_help(username: str = "") -> Message:
         "Få fynd i ett visst märke (och storlek) privat, direkt när de kommer:",
         "/bevaka Moncler – alla Moncler-fynd",
         "/bevaka Stone Island L – bara storlek L (flera: M/L)",
-        "/bevaka dunjacka – ord i titeln går också",
+        "/bevaka stickade tröjor allt max 150 – ett plagg utan märke går också",
         "/bevaka Colmar L max 800 – vilket märke som helst, med maxpris",
         "/bevaka Nudie allt max 200 – ALLA annonser upp till priset, inte bara det jag bedömer som bra fynd",
         "Märken som inte finns i gruppen söker jag efter själv och skickar bara till dig.",
@@ -6487,7 +6584,7 @@ class Bot:
                     or (max_price and deal.item.price > max_price) or (bargain and not max_price):
                 continue  # fel plagg, för dyrt, eller ägaren som får det redan
             if watch_wants_all(modes.get(watch_id), max_price, covered_by_group(query, self.searches)):
-                name = f"privat:{' '.join(words(query))}"  # får allt genom den privata sökningen – inte samma två gånger
+                name = f"privat:{private_search(query, max_price, True).key}"  # får allt genom den privata sökningen – inte samma två gånger
                 if self.store.seen_price(deal.item.id, name) is not None and not deal.price_drop_from:
                     continue
                 private_names.add(name)
@@ -7795,14 +7892,30 @@ class Bot:
 
     PRIVATE_BURST = 15     # så många annonser per person och gång, sedan en länk till resten
 
-    def more_on_vinted(self, tg: "TelegramNotifier", user_id: int, query: str, limit: float) -> None:
+    def more_on_vinted(self, tg: "TelegramNotifier", user_id: int, query: str, limit: float, looking: PrivateSearch) -> None:
+        kinds = [("catalog[]", c) for c in looking.garment.catalogs] if looking.garment else []
         url = f"https://www.{self.cfg['domain']}/catalog?" + urllib.parse.urlencode(
-            {"search_text": query, "price_to": f"{limit:g}", "currency": self.cfg["currency"], "order": "newest_first"})
+            ([("search_text", looking.query)] if looking.query else []) + kinds
+            + [("price_to", f"{limit:g}"), ("currency", self.cfg["currency"]), ("order", "newest_first")])
         try:
             tg.send_private(str(user_id), Message(f"🔔 Fler nya {query}", [
                 f"Det kom fler än {self.PRIVATE_BURST} annonser på en gång. Resten ser du på Vinted."], url))
         except Exception as e:
             log.warning("Kunde inte skicka en privat bevakning (%s)", type(e).__name__)
+
+    def no_hits(self, tg: "TelegramNotifier", key: str, people: list[tuple]) -> None:
+        """Ingen av de nyaste annonserna har orden i bevakningen: säg till en gång, annars väntar man i onödan."""
+        if self.store.get_setting(f"pw:tom:{key}"):
+            return
+        self.store.set_setting(f"pw:tom:{key}", str(int(time.time())))
+        for user_id, query in dict.fromkeys((p[0], p[1]) for p in people):
+            try:
+                tg.send_private(str(user_id), Message(f"🔔 Inga träffar på \"{query}\" just nu", [
+                    "Ingen av de nyaste annonserna på Vinted har alla de orden. Jag fortsätter leta, men du får troligen "
+                    "fler träffar med färre ord: bara märket, eller märket och ett plagg (t.ex. Superdry hoodie).",
+                    "Ändra under 📋 Mina bevakningar."], "", buttons=[]))
+            except Exception as e:
+                log.warning("Kunde inte skicka en privat bevakning (%s)", type(e).__name__)
 
     PRIVATE_STALE = 86400  # en bevakning som inte kollats på så här länge börjar om tyst
 
@@ -7812,12 +7925,7 @@ class Bot:
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
         if self.dry_run or not self.store or not tg or not hasattr(self.client, "fetch"):
             return 0
-        maxes, modes = self.store.watch_max_prices(), self.store.watch_modes()
-        groups: dict[str, list[tuple]] = {}
-        for watch_id, user_id, query, sizes in self.store.watches():
-            covered, mode = covered_by_group(query, self.searches), modes.get(watch_id)
-            if not covered or watch_wants_all(mode, maxes.get(watch_id), covered):  # märken i gruppen: bara för "allt"
-                groups.setdefault(" ".join(words(query)), []).append((user_id, query, sizes, maxes.get(watch_id), mode))
+        groups = private_searches(self.store, self.searches)
         now = time.time()
         due = sorted((float(self.store.get_setting(f"pw:last:{k}") or 0), k) for k in groups)
         due = [k for last, k in due if now - last >= self.PRIVATE_EVERY][:max_queries]
@@ -7829,32 +7937,37 @@ class Bot:
             if i or self.searches:
                 self._pause()
             name = f"privat:{key}"
-            search = build_search({"name": name, "query": groups[key][0][1], "catalog": catalogs, "resale": 1,
-                                   "max_price": 1_000_000, "min_profit": 0}, self.cfg)
+            looking, people = groups[key], groups[key].people
+            garment = looking.garment
+            search = build_search({"name": name, "query": looking.query, "catalog": list(garment.catalogs) if garment else catalogs,
+                                   "resale": 1, "max_price": looking.cap or 1_000_000, "min_profit": 0}, self.cfg)
             last = float(self.store.get_setting(f"pw:last:{key}") or 0)
             # Ny, eller återupptagen efter ett uppehåll: börja tyst, annars skickas gamla annonser som nya.
             first = not self.store.is_initialized(name) or 0 < last < now - self.PRIVATE_STALE
             try:
-                items = self.client.fetch(search, 1, price_cap=False)
+                items = self.client.fetch(search, 1, price_cap=bool(looking.cap))
                 for page in range(2, 4):  # är allt på sidan nytt kan fler ha kommit – bläddra vidare
                     if first or not items or any(self.store.seen_price(it.id, name) is not None for it in items):
                         break
                     self._pause()
-                    items += self.client.fetch(search, page, price_cap=False)
+                    items += self.client.fetch(search, page, price_cap=bool(looking.cap))
             except Blocked:
                 raise
             except FetchError:
                 continue
             items = list({it.id: it for it in items}.values())
             self.store.set_setting(f"pw:last:{key}", str(int(now)))
-            wanted = words(key)
-            matching = [it for it in items if all(w in set(words(f"{it.brand} {it.title}")) for w in wanted)]
+            matching = [it for it in items if watch_matches(people[0][1], [], it, garment)]
             for it in items:  # även de som inte passar är sedda – annars bläddras det vidare i onödan varje gång
                 if it not in matching and self.store.seen_price(it.id, name) is None:
                     self.store.mark_seen(it.id, it.price, name)
+            if items and not matching:
+                self.no_hits(tg, key, [p for p in people if tg.is_member(p[0])])
+            elif matching:
+                self.store.db.execute("DELETE FROM settings WHERE key = ?", (f"pw:tom:{key}",))
             items = matching
             prices = sorted(it.price for it in items)
-            if len(prices) >= 8:
+            if len(prices) >= 8 and not looking.cap:
                 self.store.set_setting(f"pw:median:{key}", str(prices[(len(prices) - 1) // 2]))
             median = float(self.store.get_setting(f"pw:median:{key}") or 0) or None
             many: dict[int, int] = {}  # person -> skickade den här gången
@@ -7867,7 +7980,7 @@ class Bot:
                 if first:
                     continue  # första gången: bara spara det som redan finns
                 told: set[int] = set()  # samma person kan ha flera bevakningar som passar (t.ex. två storlekar)
-                for user_id, query, sizes, max_price, mode in groups[key]:
+                for user_id, query, sizes, max_price, mode in people:
                     if user_id in told:
                         continue
                     if not tg.is_member(user_id):
@@ -7881,7 +7994,7 @@ class Bot:
                     if not limit or it.price > limit or (prev is not None and prev <= limit):
                         continue  # för dyrt, eller redan skickad före prissänkningen
                     if mode == "allt":  # precis allt: bara orden, storleken och priset avgör
-                        if not watch_matches(query, sizes, it):
+                        if not watch_matches(query, sizes, it, garment):
                             continue
                     else:
                         check = build_search({"name": name, "query": query, "catalog": catalogs,
@@ -7893,7 +8006,7 @@ class Bot:
                     many[user_id] = many.get(user_id, 0) + 1
                     if many[user_id] > self.PRIVATE_BURST:
                         if many[user_id] == self.PRIVATE_BURST + 1:
-                            self.more_on_vinted(tg, user_id, query, limit)
+                            self.more_on_vinted(tg, user_id, query, limit, looking)
                         continue
                     lines = [it.title, f"📏 {it.size or '–'} · {it.condition or 'okänt skick'}"]
                     if prev is not None:

@@ -98,6 +98,22 @@ def old_listings(db: sqlite3.Connection, now: int, hours: int = 30) -> list[dict
     return out
 
 
+def private_wait(db: sqlite3.Connection, now: int) -> dict:
+    """Hur ofta boten hinner kolla medlemmarnas egna sökningar. Bara antal och minuter – inte vad de letar efter."""
+    try:
+        import vinted_bot as vb
+    except ImportError:  # exporten körs utan boten: hellre inga siffror här än ingen panel
+        return {}
+    store = vb.Store.__new__(vb.Store)
+    store.db = db
+    keys = list(vb.private_searches(store, vb.load_config(vb.HERE / "config.yaml")[1]))
+    last = {k[8:]: float(v or 0) for k, v in db.execute("SELECT key, value FROM settings WHERE key LIKE 'pw:last:%'")}
+    waits = sorted(round((now - last[k]) / 60) for k in keys if last.get(k))
+    return {"sökningar": len(keys), "aldrig_sökta": len(keys) - len(waits), "utan_träffar": sum(
+                bool(db.execute("SELECT 1 FROM settings WHERE key = ?", (f"pw:tom:{k}",)).fetchone()) for k in keys),
+            "minuter_sedan": waits}
+
+
 def panel(db: sqlite3.Connection, now: int) -> dict:
     """Läget just nu till ägarens kontrollpanel: fynd per timme och dag, senaste fynden, vad som väntar på svar
     och botens egna felräknare. Inga namn, chatt-id:n eller länkar till medlemmar."""
@@ -146,6 +162,7 @@ def panel(db: sqlite3.Connection, now: int) -> dict:
         "tickets_senaste_7_dagar": sum((json.loads(v or "{}").get("since") or 0) >= now - 7 * DAY for (v,) in
                                        rows("SELECT value FROM settings WHERE key LIKE 'ticket:user:%'")),
         "bevakningar": one("SELECT COUNT(*) FROM watches WHERE active = 1"),
+        "privata_sökningar": private_wait(db, now),
         "bevakar_personer": one("SELECT COUNT(DISTINCT user_id) FROM watches WHERE active = 1"),
         "går_ut_7_dagar": one("SELECT COUNT(*) FROM memberships WHERE expires BETWEEN ? AND ?", (now, now + 7 * DAY)),
         "kö": one("SELECT COUNT(*) FROM pending"),
