@@ -3021,7 +3021,7 @@ GARMENTS = [Garment(name, re.compile(rf"\b(?:{pattern})\b"), catalogs, re.compil
     ("stickade tröjor", r"(?:\w*stickad[ea]?|stickat|sticka)(?: (?:troj(?:a|or|an)|plagg|sweaters?))?|stick(?:e|ade)?troj(?:a|or)|"
                         r"knit(?:ted|wear)?(?: (?:sweaters?|jumpers?))?|strik(?:troje)?|neule|sweter|swetry",
      (1811, 1813, 1814, 1815, 1825, 264, 265, 266),
-     r"bluza|kaptur|hood|huv(?:a|troj)|haettetroj|sweat ?shirt|college|crew ?sweat|fleece|polar|t ?shirt|tee\b|dres"),
+     r"bluza|kaptur|hood|huv(?:a|troj)|haettetroj|sweat ?shirt|college|crew ?sweat|fleece|polar|t ?shirt|tee\b|dres|koszulka|huppari"),
     ("koftor", r"kof(?:ta|tor|tan)|cardigans?", (266,), None),
     ("hoodies", r"hoodies?|(?:huv|luv)troj(?:a|or)|sweat ?shirts?|collegetroj(?:a|or)", (267, 1812), None),
     ("pikétröjor", r"pike(?:er|troj(?:a|or))?", (5492,), None),
@@ -7919,7 +7919,7 @@ class Bot:
 
     PRIVATE_STALE = 86400  # en bevakning som inte kollats på så här länge börjar om tyst
 
-    def check_private_watches(self, max_queries: int = 4, deadline: float | None = None) -> int:
+    def check_private_watches(self, max_queries: int = 10, deadline: float | None = None) -> int:
         """/bevaka för märken som gruppen inte bevakar: boten söker själv och skickar bra annonser privat.
         Inget av det postas i gruppen."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
