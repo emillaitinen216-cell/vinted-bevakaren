@@ -62,7 +62,7 @@ def payments(db: sqlite3.Connection, price: int = 150, reduced: int = 75) -> lis
     offer = json.loads((rows("SELECT value FROM settings WHERE key = 'offer:log'") or [("",)])[0][0] or "{}")
     def full(ts):  # priset som gällde när personen betalade (erbjudandet slutar vid midnatt svensk tid)
         day = datetime.fromtimestamp(ts or 0, ZoneInfo("Europe/Stockholm")).strftime("%Y-%m-%d")
-        return offer["price"] if offer and (ts or 0) >= offer["from"] and day <= offer["until"] else price
+        return offer["price"] if offer and offer["from"] <= (ts or 0) < offer.get("to", 9e9) and day <= offer["until"] else price
     codes = dict(rows("SELECT substr(key, 15), value FROM settings WHERE key LIKE 'join:discount:%' AND value != ''"))
     plans = {user: (plan, started) for user, plan, started in rows("SELECT user_id, plan, started FROM memberships")}
     out = []

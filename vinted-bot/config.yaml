@@ -195,11 +195,7 @@ chat_topic: "💬 Snack"
 # Tillfälligt pris på VIP, till och med dagen i until. Boten skriver en gång i Discord (@everyone) och privat till
 # dem som redan ansökt i Telegram, och ber om det här priset överallt. Efteråt gäller det vanliga priset igen.
 # Kör "Bygg Discord-servern" när ett erbjudande börjar och slutar, så att korten där visar rätt pris.
-offer:
-  id: jul-2026
-  name: julerbjudande
-  price: 119
-  until: "2026-12-31"
+# Exempel: offer: {id: jul-2026, name: julerbjudande, price: 119, until: "2026-12-31"}. Tas raden bort slutar det direkt.
 
 # Nyheter som boten skriver en gång i gruppen (i Snack om inget annat står i topic), senast den dag
 # som står i until. buttons öppnar boten privat på rätt sak. Gamla nyheter kan tas bort härifrån.

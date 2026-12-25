@@ -2900,10 +2900,39 @@ class OfferTests(unittest.TestCase):
         self.assertEqual([u for u, *_ in sent], ["20", "22"])
         self.assertIn("VIP för 119 kr", sent[0][1])
         self.assertIn("Swisha 119 kr till 070-000 01 50", sent[0][2])
-        ((method, path, payload),) = posts
+        ((method, path, payload),) = [p for p in posts if p[0] == "POST"]
         self.assertEqual((method, path, payload["allowed_mentions"]), ("POST", "/channels/5/messages", {"parse": ["everyone"]}))
         self.assertIn("<#6>", payload["embeds"][0]["description"])
         self.assertEqual(json.loads(self.store.get_setting("offer:log"))["price"], 119)
+
+
+    def test_removed_offer_disappears_from_discord(self):
+        self.cfg["offer"] = None
+        start = int(self.day.timestamp())
+        self.store.set_setting("offer:log", json.dumps({"price": 119, "from": start, "until": "2026-12-31"}))
+        self.store.set_setting("discord:channel:vip-telegram", "5")
+        bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [])
+        ad = {"id": "1", "author": {"bot": True}, "embeds": [{"title": "🎄 VIP för 119 kr i stället för 150 kr"}]}
+        others = [{"id": "2", "author": {"bot": True}, "embeds": [{"title": "💎 VIP"}]}, {"id": "3", "author": {}, "embeds": []},
+                  {**ad, "id": "4", "author": {}}]
+        calls, down = [], [True]
+
+        def api(_, method, path, *rest):
+            calls.append((method, path))
+            if method == "DELETE" and down:
+                down.clear()
+                raise vb.NotifyError(500, "x")
+            return [ad, *others] if method == "GET" else None
+        with mock.patch.object(vb, "discord_api", side_effect=api), mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "x"}):
+            for hours in (60, 61, 62):                                                # första gången svarar inte Discord
+                bot.run_offer(self.day + vb.timedelta(hours=hours))
+        self.assertEqual([p for m, p in calls if m == "DELETE"], ["/channels/5/messages/1"] * 2)
+        self.assertEqual(len(calls), 4)                                               # sedan är det klart
+        self.assertEqual(json.loads(self.store.get_setting("offer:log"))["to"], start + 60 * 3600)
+        import export_stats
+        for user, hours in ((31, 1), (32, 70)):
+            self.store.set_setting(f"dpay:user:{user}", json.dumps({"status": "godkänd", "since": start + hours * 3600}))
+        self.assertEqual([p["belopp"] for p in export_stats.payments(self.store.db)], [150, 119])
 
 
 class GroupNewsTests(unittest.TestCase):

@@ -7734,7 +7734,12 @@ class Bot:
         ansökt i Telegram men inte är med. Var och en får det högst en gång, aldrig på natten."""
         now = now or datetime.now(STOCKHOLM)
         offer = current_offer(self.cfg, f"{now:%Y-%m-%d}")
-        if self.dry_run or not self.store or not offer or not 9 <= now.hour < 22:
+        if self.dry_run or not self.store:
+            return 0
+        if not offer:
+            self.end_offer(now)
+            return 0
+        if not 9 <= now.hour < 22:
             return 0
         key, base = f"offer:{offer['id']}", base_price(self.cfg)
         if not self.store.get_setting(key + ":start"):  # den som ansöker senare ser priset direkt i svaret
@@ -7770,6 +7775,31 @@ class Bot:
         if sent or missed:
             log.info("Erbjudandet: skickade privat till %d som ansökt (%d gick inte att nå).", sent, missed)
         return sent
+
+    def end_offer(self, now: datetime) -> None:
+        """Erbjudandet är slut eller borttaget ur config.yaml: tar bort inlägget i Discord och skriver upp när det slutade."""
+        last = json.loads(self.store.get_setting("offer:log") or "{}")
+        if not last or last.get("borta"):
+            return
+        if "to" not in last:
+            last["to"] = int(now.timestamp())
+            self.store.set_setting("offer:log", json.dumps(last))
+        token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+        channel = self.discord_channel_id(token, "vip-telegram") if token else None
+        if not channel:
+            return
+        removed = 0
+        try:
+            for msg in discord_api(token, "GET", f"/channels/{channel}/messages?limit=100") or []:
+                title = str(((msg.get("embeds") or [{}])[0] or {}).get("title") or "")
+                if (msg.get("author") or {}).get("bot") and title.startswith(f"🎄 VIP för {last['price']} kr i stället"):
+                    discord_api(token, "DELETE", f"/channels/{channel}/messages/{msg['id']}")
+                    removed += 1
+        except (NotifyError, OSError) as e:  # nytt försök nästa körning
+            log.warning("Discord: kunde inte ta bort erbjudandet (%s)", getattr(e, "status", type(e).__name__))
+            return
+        self.store.set_setting("offer:log", json.dumps({**last, "borta": 1}))
+        log.info("Erbjudandet är slut: tog bort %d inlägg i Discord.", removed)
 
     OFFER_PAUSE = 1.0
 
