@@ -5591,6 +5591,7 @@ class DiscordSetupTests(unittest.TestCase):
         bot = vb.Bot(make_cfg(tiktok_giveaway={"draw": "2027-01-03"}), [], FakeClient(), store, [tg])
         listener = vb.LegitListener(TOKEN, "", bot.cfg, [], {})
         listener.tg = lambda method, payload: telegram.append(payload)
+        listener.answer = lambda query, text: None
         at = lambda day, hour=20: datetime(2027, 1, day, hour, 5, tzinfo=vb.STOCKHOLM)  # noqa: E731
 
         def press(button, user=1):
