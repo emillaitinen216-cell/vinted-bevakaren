@@ -5561,6 +5561,78 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertNotEqual(store.get_setting("giveaway:message"), first)              # nästa vecka igång
         self.assertEqual(vb.next_giveaway_draw(sunday), datetime(2026, 12, 13, 20, tzinfo=vb.STOCKHOLM))
 
+    def test_tiktok_giveaway_pays_out_only_after_the_owner_approved_the_proof(self):
+        store, _ = self.store()
+        for k, v in (("join:link:-1001", "https://t.me/+ansok"), ("tiktok:account", "snipes"),
+                     (vb.telegram_chat_key(TOKEN) + ":owner", "1")):
+            store.set_setting(k, v)
+        api, calls = self.fake_discord([{"id": "70", "type": 0, "name": "giveaway"}, {"id": "80", "type": 0, "name": "support"}])
+        pressed = [{"id": "7", "username": "gabbe"}, {"id": "8", "username": "kim"}, {"id": "1", "username": "ägaren"},
+                   {"id": "42", "username": "boten", "bot": True}]
+        threads = iter(("901", "902"))
+
+        def discord(token, method, path, payload=None, timeout=20):
+            calls.append((method, path, payload))
+            if "/reactions/" in path and method == "GET":
+                return pressed
+            if path == "/guilds/9":
+                return {"owner_id": "1"}
+            if path == "/channels/80/threads":
+                return {"id": next(threads)}
+            if method == "GET" and "/messages/" in path:
+                return {"embeds": [{"title": "🎁", "description": "Så är du med"}]}
+            if method != "GET" or path.startswith("/guilds/9/members/"):
+                return {"id": "555"}
+            calls.pop()
+            return api(token, method, path, payload, timeout)
+
+        telegram = []
+        tg = vb.TelegramNotifier(TOKEN, "-1001", store=store, fallback_chat="1")
+        bot = vb.Bot(make_cfg(tiktok_giveaway={"draw": "2027-01-03"}), [], FakeClient(), store, [tg])
+        listener = vb.LegitListener(TOKEN, "", bot.cfg, [], {})
+        listener.tg = lambda method, payload: telegram.append(payload)
+        at = lambda day, hour=20: datetime(2027, 1, day, hour, 5, tzinfo=vb.STOCKHOLM)  # noqa: E731
+
+        def press(button, user=1):
+            listener.handle({"callback_query": {"id": "q", "data": button, "from": {"id": user},
+                                                "message": {"message_id": 5, "chat": {"id": 1, "type": "private"}}}}, store)
+
+        def said(channel):
+            return [p.get("content") or p["embeds"][0]["description"] for m, path, p in calls
+                    if m == "POST" and path == f"/channels/{channel}/messages"]
+
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "tok"}), mock.patch.object(vb, "discord_api", discord), \
+                mock.patch.object(vb, "http_post_json", side_effect=telegram_with_members(telegram, set())), \
+                self.assertLogs("vinted-bot", "INFO") as logs:
+            self.assertEqual(bot.tiktok_giveaway(at(1)), "startad")
+            self.assertIsNone(bot.tiktok_giveaway(at(3, 19)))                        # pågår, inget nytt inlägg
+            self.assertEqual(bot.tiktok_giveaway(at(3)), "dragen (2 med)")
+            first = json.loads(store.get_setting("ttg:2027-01-03"))["winner"]
+            self.assertIsNone(bot.tiktok_giveaway(at(4)))                            # väntar på ägaren
+            self.assertEqual(store.db.execute("SELECT COUNT(*) FROM giveaway_codes").fetchone()[0], 0)
+            press(f"ttg:ok:{first}", user=99)                                        # någon annan kan inte godkänna
+            self.assertIsNone(bot.tiktok_giveaway(at(4)))
+            press(f"ttg:no:{first}")
+            self.assertEqual(bot.tiktok_giveaway(at(4)), "dragen (2 med)")
+            second = json.loads(store.get_setting("ttg:2027-01-03"))["winner"]
+            self.assertEqual({first, second}, {"7", "8"})                            # samma person dras inte igen
+            press(f"ttg:ok:{first}")                                                 # gammal knapp
+            self.assertIsNone(bot.tiktok_giveaway(at(4)))
+            press(f"ttg:ok:{second}")
+            self.assertEqual(bot.tiktok_giveaway(at(4)), "vinsten utdelad")
+            self.assertIsNone(bot.tiktok_giveaway(at(5)))
+        ((code, user),) = store.db.execute("SELECT code, discord_user FROM giveaway_codes").fetchall()
+        self.assertEqual(user, second)
+        self.assertIn("https://www.tiktok.com/@snipes", said("70")[0])
+        self.assertIn("söndag 3/1 kl. 20:00", said("70")[0])
+        self.assertNotIn(code, "".join(said("70") + said("901")))                    # koden bara i vinnarens tråd
+        self.assertIn(code, said("902")[-1])
+        self.assertIn(f"Grattis <@{second}>", said("70")[-1])
+        self.assertIn(("PUT", "/channels/902/thread-members/1", None), calls)        # ägaren ser tråden
+        buttons = json.dumps([p.get("reply_markup") for p in telegram if p.get("chat_id") == "1"])
+        self.assertIn(f"ttg:ok:{first}", buttons)
+        self.assertNotRegex("".join(logs.output), "gabbe|kim|snipes|GRATIS")         # loggen är öppen
+
     def test_last_giveaway_is_drawn_but_no_new_one_starts(self):
         store, _ = self.store()
         api, calls = self.fake_discord([{"id": "70", "type": 0, "name": "giveaway"}])

@@ -119,6 +119,7 @@ DEFAULTS: dict = {
     "giveaway": True,                   # veckans giveaway i Discord (#giveaway)
     "giveaway_days": 30,                # vinsten: så många dagars medlemskap (false = för alltid)
     "giveaway_new": True,               # false = den pågående dras, sedan startar ingen ny
+    "tiktok_giveaway": None,            # {"draw": "2027-01-03"}: följ, gilla och reposta på TikTok för att vara med
     "offer": None,                      # tillfälligt pris på VIP: {id, name, price, until}
     "stripe_price": 150,                # kortbetalning via Stripe (kräver STRIPE_SECRET_KEY): kronor per period
     "stripe_interval": "month",         # month = per månad, year = per år
@@ -3979,6 +3980,9 @@ class LegitListener(BookMenu):
             if data.startswith("dpay:"):  # ✅ Godkänn / ❌ Neka under en betalning från Discord
                 self.discord_pay_decision(query, data, store)
                 return
+            if data.startswith("ttg:"):  # ✅ Godkänn / 🔁 Dra ny vinnare i TikTok-giveawayen
+                self.giveaway_decision(query, data, store)
+                return
             if data.startswith(("m:", "b:", "k:")):  # knapparna i den privata menyn
                 self.menu_button(query, msg, chat, data, store)
                 return
@@ -4667,6 +4671,27 @@ class LegitListener(BookMenu):
             self.tg("editMessageReplyMarkup", {"chat_id": (msg.get("chat") or {}).get("id"),
                                                "message_id": msg.get("message_id"), "reply_markup": {
                                                    "inline_keyboard": [[{"text": label, "callback_data": "dpay:klar"}]]}})
+        except (NotifyError, OSError):
+            pass
+
+    def giveaway_decision(self, query: dict, data: str, store: "Store") -> None:
+        """Ägaren har kollat vinnarens skärmdump. Bot.tiktok_giveaway delar ut koden eller drar en ny nästa körning."""
+        m = re.fullmatch(r"ttg:(ok|no):(\d+)", data)
+        if not m or str((query.get("from") or {}).get("id")) != self.owner(store):
+            self.answer(query, "Bara ägaren kan godkänna." if m else "")
+            return
+        waiting = any(s.get("status") == "kollas" and s.get("winner") == m[2]
+                      for k, v in store.settings_starting_with("ttg:2") for s in [json.loads(v)])
+        if not waiting or store.get_setting("ttg:svar"):
+            self.answer(query, "Redan hanterad.")
+            return
+        store.set_setting("ttg:svar", f"{m[1]}:{m[2]}")
+        label = "✅ Godkänd – koden skickas inom en kvart" if m[1] == "ok" else "🔁 En ny vinnare dras inom en kvart"
+        self.answer(query, label)
+        msg = query.get("message") or {}
+        try:
+            self.tg("editMessageReplyMarkup", {"chat_id": (msg.get("chat") or {}).get("id"), "message_id": msg.get("message_id"),
+                                               "reply_markup": {"inline_keyboard": [[{"text": label, "callback_data": "ttg:klar"}]]}})
         except (NotifyError, OSError):
             pass
 
@@ -6058,9 +6083,10 @@ class DiscordListener:
             lines.append(f"💰 Prova gratis prischeck i <#{mentions['prischeck']}> – skriv bara ett plagg.")
         if mentions["legit-check"]:
             lines.append(f"🔍 Osäker på om något är äkta? Klistra in Vinted-länken i <#{mentions['legit-check']}>.")
-        if store and self.cfg.get("giveaway", True) and (self.cfg.get("giveaway_new", True) or store.get_setting("giveaway:message")) \
-                and (giveaway := self.channel(store, "giveaway")):
-            lines.append(f"🎁 Var med i veckans giveaway i <#{giveaway}> – vinn VIP!")
+        weekly = self.cfg.get("giveaway", True) and (self.cfg.get("giveaway_new", True) or store and store.get_setting("giveaway:message"))
+        tiktok = store and any(json.loads(v).get("status") == "öppen" for _, v in store.settings_starting_with("ttg:2"))
+        if store and (weekly or tiktok) and (giveaway := self.channel(store, "giveaway")):
+            lines.append(f"🎁 Var med i {'vår' if tiktok else 'veckans'} giveaway i <#{giveaway}> – vinn VIP!")
         self.api(self.token, "POST", f"/channels/{channel}/messages", {
             "content": "\n".join(lines), "allowed_mentions": {"users": [user]},
             "message_reference": {"message_id": str(message["id"]), "fail_if_not_exists": False}})
@@ -7285,8 +7311,8 @@ class Bot:
         self.store.set_setting("giveaway:snapshot", json.dumps(invite_counts(self.store)))
         return str(msg["id"])
 
-    def draw_giveaway(self, token: str, channel: str, message: str) -> str:
-        """Drar en vinnare bland dem som reagerat (viktat med veckans inbjudningar). Dras aldrig två gånger."""
+    def giveaway_entrants(self, token: str, channel: str, message: str) -> tuple[dict[str, str], str | None, str]:
+        """({id: namn} för alla som tryckt 🎉 utom botar och ägaren, serverns id, ägarens id)."""
         users: list[dict] = []
         after = None
         while True:  # alla som reagerat, 100 i taget
@@ -7299,24 +7325,190 @@ class Bot:
             after = page[-1]["id"]
         guild = discord_guild(token)
         owner = str((discord_api(token, "GET", f"/guilds/{guild}") or {}).get("owner_id") or "") if guild else ""
-        by_id = {str(u["id"]): u for u in users}
-        names = {i: str(u.get("global_name") or u.get("username") or "Vinnaren") for i, u in by_id.items()}
-        entrants = [i for i, u in by_id.items() if not u.get("bot") and i != owner]  # inte boten, inte ägaren
-        before = json.loads(self.store.get_setting("giveaway:snapshot") or "{}")
-        counts = invite_counts(self.store)
-        tickets = {u: 1 + min(self.GIVEAWAY_BONUS_MAX, max(0, counts.get(u, 0) - int(before.get(u, 0)))) for u in entrants}
+        return ({str(u["id"]): str(u.get("global_name") or u.get("username") or "Vinnaren") for u in users
+                 if not u.get("bot") and str(u["id"]) != owner}, guild, owner)
+
+    def pick_winner(self, token: str, guild: str | None, tickets: dict[str, int]) -> str | None:
+        """Drar en av dem som är kvar i servern, viktat med antalet lotter."""
         rng = getattr(self, "rng", None) or random.SystemRandom()
-        pool, winner = dict(tickets), None
+        pool = dict(tickets)
         while pool and guild:
             pick = rng.choices(list(pool), weights=list(pool.values()))[0]
             try:
                 discord_api(token, "GET", f"/guilds/{guild}/members/{pick}")
-                winner = pick
-                break
+                return pick
             except NotifyError as e:
                 if e.status != 404:
                     raise
                 pool.pop(pick)  # har lämnat servern
+        return None
+
+    # ---- TikTok-giveaway: följ, gilla och reposta, tryck 🎉. Den som dras visar en skärmdump som ägaren godkänner ----
+
+    def tiktok_giveaway(self, now: datetime | None = None) -> str | None:
+        """En giveaway per datum i config (tiktok_giveaway: draw). Boten kan inte se vem som gillat eller repostat på
+        TikTok, så vinnaren visar det i en privat tråd, och koden delas ut först när ägaren tryckt ✅ i Telegram."""
+        token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+        cfg = self.cfg.get("tiktok_giveaway")
+        if not token or self.dry_run or not self.store or not cfg:
+            return None
+        now = now or datetime.now(STOCKHOLM)
+        draw = datetime.strptime(str(cfg["draw"]), "%Y-%m-%d").replace(hour=20, tzinfo=STOCKHOLM)
+        key = f"ttg:{draw:%Y-%m-%d}"
+        state, result = json.loads(self.store.get_setting(key) or "{}"), None
+        if not state:
+            result = self.start_tiktok_giveaway(token, key, draw) if now < draw else None
+        elif state["status"] == "öppen" and now >= draw:
+            result = self.draw_tiktok_giveaway(token, key, state)
+        elif state["status"] == "kollas":
+            answer, _, winner = (self.store.get_setting("ttg:svar") or "").partition(":")
+            if answer and winner == state["winner"]:
+                self.store.set_setting("ttg:svar", "")
+                if answer == "ok":
+                    result = self.finish_tiktok_giveaway(token, key, state)
+                else:
+                    self.discord_say(token, state.get("thread"), "Vi kunde inte se att allt var gjort, så vi drar en ny "
+                                                                 "vinnare. Tack för att du var med!")
+                    state["out"].append(winner)
+                    result = self.draw_tiktok_giveaway(token, key, state)
+        if result:
+            log.info("TikTok-giveaway: %s.", result)
+        return result
+
+    def discord_say(self, token: str, channel: str | None, text: str, user: str = "") -> bool:
+        """Ett meddelande i en kanal eller tråd. Bara user pingas. False om det inte gick."""
+        try:
+            discord_api(token, "POST", f"/channels/{channel}/messages", {
+                "content": text[:2000], "allowed_mentions": {"users": [user]} if user else {"parse": []}})
+            return True
+        except NotifyError as e:
+            log.warning("TikTok-giveaway: kunde inte skriva i Discord (%s)", e.status)
+            return False
+
+    def tell_owner(self, title: str, lines: list[str], buttons: list | None = None) -> None:
+        tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
+        if tg and tg.fallback_chat:
+            try:
+                tg.send_private(tg.fallback_chat, Message(title, lines, "", buttons=buttons or []))
+            except (NotifyError, OSError) as e:
+                log.warning("TikTok-giveaway: kunde inte säga till ägaren (%s)", getattr(e, "status", type(e).__name__))
+
+    def start_tiktok_giveaway(self, token: str, key: str, draw: datetime) -> str | None:
+        channel = self.discord_channel_id(token, "giveaway")
+        if not channel:
+            log.info("TikTok-giveaway: ingen kanal #giveaway – kör Bygg Discord-servern.")
+            return None
+        account = self.store.get_setting("tiktok:account")
+        if not account:
+            log.info("TikTok-giveaway: inget TikTok-konto sparat, så inlägget får ingen länk.")
+        day = ("måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag")[draw.weekday()]
+        us = f"[oss på TikTok](https://www.tiktok.com/@{account})" if account else "oss på TikTok"
+        try:
+            msg = discord_api(token, "POST", f"/channels/{channel}/messages", {"allowed_mentions": {"parse": []}, "embeds": [{
+                "title": "🎁 Giveaway: vinn snipern i en månad", "color": DISCORD_GOLD, "description": "\n".join([
+                    f"Priset är **{prize_text(self.cfg)}**: boten som skickar underprisade märkesplagg från Vinted "
+                    "direkt i mobilen.",
+                    "", "**Så är du med**",
+                    f"1. Följ {us}", "2. Gilla vår senaste video", "3. Reposta samma video",
+                    f"4. Tryck på {self.GIVEAWAY_EMOJI} här under",
+                    "", f"⏰ Dragning **{day} {draw.day}/{draw.month} kl. {draw:%H:%M}**.",
+                    "", "Den som dras visar en skärmdump på att allt är gjort innan vinsten delas ut, så låt ditt repost "
+                    "ligga kvar tills dess.",
+                    "Gratis att vara med, inget köp krävs. Giveawayen är inte kopplad till TikTok eller Discord."])}]})
+        except NotifyError as e:
+            if e.status == 404:
+                self.store.set_setting("discord:channel:giveaway", "")  # kanalen borttagen – leta igen nästa körning
+            raise
+        self.store.set_setting(key, json.dumps({"status": "öppen", "channel": channel, "message": str(msg["id"]), "out": []}))
+        for path in (f"/channels/{channel}/messages/{msg['id']}/reactions/{urllib.parse.quote(self.GIVEAWAY_EMOJI)}/@me",
+                     f"/channels/{channel}/pins/{msg['id']}"):
+            try:
+                discord_api(token, "PUT", path)
+            except NotifyError:
+                pass  # reaktionen och fästningen är bara en hjälp
+        return "startad"
+
+    def draw_tiktok_giveaway(self, token: str, key: str, state: dict) -> str:
+        """Drar en vinnare (en lott var), öppnar en privat tråd med hen i #support och ber ägaren kolla skärmdumpen."""
+        try:
+            names, guild, owner = self.giveaway_entrants(token, state["channel"], state["message"])
+        except NotifyError as e:
+            if e.status != 404:
+                raise
+            self.store.update_json(key, status="klar")
+            self.tell_owner("🎁 TikTok-giveawayen kunde inte dras", ["Inlägget i #giveaway finns inte längre i Discord."])
+            return "inlägget borttaget – avslutad utan dragning"
+        winner = self.pick_winner(token, guild, {u: 1 for u in names if u not in state["out"]})
+        if not winner:
+            self.store.set_setting(key, json.dumps({**state, "status": "klar"}))
+            self.close_tiktok_giveaway(token, state, "ingen vinnare")
+            self.discord_say(token, state["channel"], "Giveawayen är slut. Det blev ingen vinnare den här gången.")
+            self.tell_owner("🎁 TikTok-giveawayen är slut", [f"{len(names)} var med, men ingen vinnare finns att dra."])
+            return "ingen att dra"
+        thread = ""
+        try:
+            support = self.discord_channel_id(token, "support")  # i #giveaway får medlemmar inte skriva, inte ens i trådar
+            thread = str(discord_api(token, "POST", f"/channels/{support}/threads", {
+                "name": f"🎁 Giveaway – {names[winner]}"[:90], "type": 12, "invitable": False,
+                "auto_archive_duration": 10080})["id"])
+            for user in filter(None, (winner, owner)):
+                discord_api(token, "PUT", f"/channels/{thread}/thread-members/{user}")
+        except (NotifyError, KeyError, TypeError) as e:
+            log.warning("TikTok-giveaway: kunde inte öppna vinnarens tråd (%s)", getattr(e, "status", type(e).__name__))
+        self.store.set_setting(key, json.dumps({**state, "status": "kollas", "winner": winner, "name": names[winner],
+                                                "thread": thread}, ensure_ascii=False))
+        asked = bool(thread) and self.discord_say(token, thread, "\n".join([
+            f"🎉 Grattis <@{winner}>, du drogs i giveawayen! Den här tråden ser bara du och ägaren.", "",
+            "**Skicka skärmdumpar här inom 48 timmar** som visar att du följer oss på TikTok och att du har gillat och "
+            "repostat videon.", f"När det är godkänt får du din kod till {prize_text(self.cfg)} här."]), winner)
+        self.tell_owner("🎁 TikTok-giveawayen är dragen", [
+            f"Vinnare: {names[winner]} (Discord). {len(names)} var med.",
+            "Hen ska visa i sin tråd att hen följer, gillat och repostat. Tryck ✅ när det stämmer, så skickar jag koden. "
+            "Tryck 🔁 om det inte stämmer eller om inget kommit inom 48 timmar, så drar jag en ny."
+            if asked else "⚠️ Jag kunde inte skriva till vinnaren. Hör av dig själv i Discord, eller dra en ny."],
+            [*([[{"text": "Öppna tråden", "url": f"https://discord.com/channels/{guild}/{thread}"}]] if thread else []),
+             [{"text": "✅ Godkänn", "callback_data": f"ttg:ok:{winner}"},
+              {"text": "🔁 Dra ny vinnare", "callback_data": f"ttg:no:{winner}"}]])
+        return f"dragen ({len(names)} med)"
+
+    def finish_tiktok_giveaway(self, token: str, key: str, state: dict) -> str:
+        """Ägaren har godkänt: koden till vinnaren i tråden, och vinnaren presenteras i #giveaway."""
+        winner, prize = state["winner"], prize_text(self.cfg)
+        code = self.store.add_giveaway_code(winner, key)
+        self.store.set_setting(key, json.dumps({**state, "status": "klar"}, ensure_ascii=False))  # koden delas ut en gång
+        link = next((v for _, v in self.store.settings_starting_with("join:link:")), "")
+        sent = self.discord_say(token, state.get("thread"), "\n".join([
+            f"✅ Godkänt! <@{winner}>, du har vunnit **{prize}**.", f"Din kod: `{code}`",
+            "Ansök till VIP-gruppen i Telegram och skriv koden till boten, så släpps du in direkt utan att betala."
+            + (f"\n👉 Ansök här: <{link}>" if link else ""),
+            "Koden fungerar en gång. Är du redan medlem kan du ge den till en vän."]), winner)
+        self.close_tiktok_giveaway(token, state, f"vinnare: <@{winner}>")
+        self.discord_say(token, state["channel"], f"🎉 Grattis <@{winner}>, du vann **{prize}**! Tack till alla som var med.", winner)
+        self.tell_owner("🎁 Giveaway-vinsten är utdelad", [
+            f"Vinnare: {state['name']} (Discord)", f"Kod: {code}",
+            *([] if sent else ["⚠️ Jag kunde inte skriva koden i tråden, så ge den till vinnaren själv."])])
+        return "vinsten utdelad"
+
+    def close_tiktok_giveaway(self, token: str, state: dict, how: str) -> None:
+        """Inlägget markeras som avslutat, så att ingen försöker gå med i efterhand."""
+        path = f"/channels/{state['channel']}/messages/{state['message']}"
+        try:
+            embed = ((discord_api(token, "GET", path) or {}).get("embeds") or [{}])[0]
+            discord_api(token, "PATCH", path, {"allowed_mentions": {"parse": []}, "embeds": [{
+                "title": embed.get("title") or "🎁 Giveaway", "color": DISCORD_GOLD,
+                "description": f"{embed.get('description') or ''}\n\n✅ **Avslutad** – {how}"[:4000]}]})
+            discord_api(token, "DELETE", f"/channels/{state['channel']}/pins/{state['message']}")
+        except NotifyError as e:
+            log.warning("TikTok-giveaway: kunde inte markera inlägget som avslutat (%s)", e.status)
+
+    def draw_giveaway(self, token: str, channel: str, message: str) -> str:
+        """Drar en vinnare bland dem som reagerat (viktat med veckans inbjudningar). Dras aldrig två gånger."""
+        names, guild, _ = self.giveaway_entrants(token, channel, message)
+        entrants = list(names)
+        before = json.loads(self.store.get_setting("giveaway:snapshot") or "{}")
+        counts = invite_counts(self.store)
+        tickets = {u: 1 + min(self.GIVEAWAY_BONUS_MAX, max(0, counts.get(u, 0) - int(before.get(u, 0)))) for u in entrants}
+        winner = self.pick_winner(token, guild, tickets)
         code = self.store.add_giveaway_code(winner, datetime.now(STOCKHOLM).strftime("%G-v%V")) if winner else None
         self.store.set_setting("giveaway:message", "")  # klar – samma giveaway dras aldrig två gånger
         prize, link = prize_text(self.cfg), next((v for _, v in self.store.settings_starting_with("join:link:")), "")
@@ -8189,7 +8381,7 @@ class Bot:
                              (self.owner_alarms, "larmen till ägaren"),
                              (self.discord_daily, "Discord-tipset och -sammanfattningen"),
                              (self.check_trials, "provveckorna"),
-                             (self.discord_giveaway, "veckans giveaway"),
+                             (self.discord_giveaway, "veckans giveaway"), (self.tiktok_giveaway, "TikTok-giveawayen"),
                              (self.discord_vip_count, "antalet VIP-medlemmar i Discord"),
                              (self.check_subscriptions, "kortprenumerationerna")):
             error = None

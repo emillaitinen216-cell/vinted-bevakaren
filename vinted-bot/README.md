@@ -366,6 +366,13 @@ direkt, utan betalning, med ett medlemskap som går ut efter en månad (påminne
 ⬆️ Gör till medlem om hen betalar). Är vinnaren redan medlem kan koden ges till en vän. Stängs av med
 `giveaway: false`.
 
+**🎁 TikTok-giveaway.** Sätt `tiktok_giveaway: draw: "2027-01-03"` i `config.yaml` och kör *Bygg
+Discord-servern* (skapar #giveaway om den saknas). Boten skriver ett inlägg där man ska följa er på
+TikTok, gilla och reposta senaste videon och trycka 🎉. Kl. 20 den dagen dras en vinnare, en lott var.
+Boten kan inte se vad någon gjort på TikTok, så vinnaren får en privat tråd där hen visar skärmdumpar.
+Du får **✅ Godkänn** och **🔁 Dra ny vinnare** i Telegram; koden (`GRATIS-…`, `giveaway_days` dagar)
+skickas först när du godkänt. Länken till kontot kommer från `/tiktok ditt-konto`.
+
 **♻️ Återställ raderade meddelanden.** Telegram kan inte ångra raderade meddelanden, men boten har
 sparat texten i det den skickat. Skriv `/aterstall` privat till boten (eller ändra
 `restore_messages` i `config.yaml`), så lägger den upp osålda fynd från de senaste 48 timmarna igen –

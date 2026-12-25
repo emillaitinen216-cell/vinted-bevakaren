@@ -260,6 +260,7 @@ def layout(link: str, pinned: list[dict] | None = None, cfg: dict | None = None)
         ]),
         ("💬 COMMUNITY", [
             ("snack", "Prata om allt som har med resell att göra", False, ""),
+            *([("giveaway", "Vinn VIP", True, "")] if (cfg or {}).get("tiktok_giveaway") else []),
             ("prischeck", "Skriv ett plagg – boten svarar vad det kostar på Vinted", False, message(
                 card("💰 Gratis prischeck",
                      "Skriv märke och modell här, t.ex. `Moncler Maya` eller `Stone Island tröja`.",

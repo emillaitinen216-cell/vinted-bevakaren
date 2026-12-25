@@ -284,6 +284,13 @@ giveaway_days: 30
 # false = ingen ny giveaway startas: den som pågår dras som vanligt (vinnaren får sin kod), sedan är det slut.
 giveaway_new: false
 
+# TikTok-giveaway i #giveaway: man följer, gillar och repostar senaste videon och trycker 🎉. Kl. 20 den
+# dagen som står i draw dras en vinnare, som visar skärmdumpar i en privat tråd. Du trycker ✅ i Telegram,
+# och då får hen en kod som gäller giveaway_days dagar. En ny giveaway: skriv ett nytt datum.
+# Ta bort raderna (när den är avgjord) för att stänga av.
+tiktok_giveaway:
+  draw: "2027-01-03"
+
 # Fynd-flikarna är bara för fynd: det medlemmar skriver där tas bort (admins undantagna, och
 # svar på ett fynd med /legit eller /sald). Kommandon besvaras i General i stället, och den som
 # chattat får en vänlig hänvisning i Snack. Kräver att boten får ta bort meddelanden. false = av.
