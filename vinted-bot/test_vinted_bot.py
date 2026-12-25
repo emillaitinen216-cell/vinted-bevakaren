@@ -2955,6 +2955,20 @@ class GroupNewsTests(unittest.TestCase):
         self.assertEqual(payload["reply_markup"]["inline_keyboard"][0][0]["url"], "https://t.me/fyndbot?start=bokforing")
 
 
+    def test_news_in_discord_is_posted_once_without_pinging(self):
+        self.cfg["news"] = [n for n in vb.load_config(Path(vb.HERE / "config.yaml"))[0]["news"] if n.get("discord")]
+        self.store.set_setting("discord:channel:vip-telegram", "5")
+        self.store.set_setting("discord:channel:köp-vip", "6")
+        bot = vb.Bot(self.cfg, [], FakeClient(), self.store, [vb.TelegramNotifier(TOKEN, "-1001", store=self.store)])
+        self.sent.clear()
+        with mock.patch.object(vb, "discord_api") as api, mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "x"}):
+            self.assertEqual([bot.group_news("2026-12-25") for _ in range(2)], [1, 0])
+        ((_, method, path, payload), _), = api.call_args_list
+        self.assertEqual((method, path, payload["allowed_mentions"]), ("POST", "/channels/5/messages", {"parse": []}))
+        self.assertIn("Gå till <#6>", payload["embeds"][0]["description"])
+        self.assertEqual(self.sent, [])                                              # inget i Telegram
+
+
 class MoreGroupFeatureTests(unittest.TestCase):
     """Kopierisk i fynden, toppmärken, tyst natt, veckorapport och egna bevakningar."""
     GROUP = "-1001"

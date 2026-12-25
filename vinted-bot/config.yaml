@@ -215,6 +215,22 @@ news:
       Det är privat, ingen annan medlem ser dina siffror. Det du redan rapporterat med /sald finns med.
 
       Tryck på knappen här under, eller skriv /bokforing privat till boten.
+  - id: bokforing-discord
+    until: "2026-12-27"
+    discord: vip-telegram       # skrivs i den kanalen i Discord i stället för i Telegram, utan att pinga någon
+    title: "📒 Nytt i VIP: din egen bokföring"
+    text: |
+      Nu ingår ett bokföringsverktyg som räknar ut vad du faktiskt tjänar på det du säljer.
+
+      🛒 Skriv in vad du köpt. Fynd du tagit i gruppen bokförs med ett tryck.
+      💸 Skriv priset när plagget är sålt.
+      📊 Se vinst, marginal och lager, per månad, år och totalt.
+      ⬇️ Ladda ner allt som en Excel-fil.
+
+      Du sköter det med knappar i den privata chatten med boten i Telegram, och bara du ser dina siffror.
+
+      **Redan VIP?** Tryck på 📒 Bokföring i botens meny.
+      **Inte VIP än?** Gå till <#köp-vip> och tryck på 💳.
 
 # Låst flik där boten varje dag visar vilka märken bland fynden som säljs snabbast, mest
 # och med störst vinst (senaste 30 dagarna). false = ingen statistikflik.

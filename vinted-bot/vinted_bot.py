@@ -7826,6 +7826,26 @@ class Bot:
             return
         log.info("Discord: skrev om erbjudandet.")
 
+    def discord_news(self, item: dict, key: str, today: str) -> int:
+        """En nyhet i en Discord-kanal. <#kanalnamn> i texten blir en länk till kanalen. Ingen pingas."""
+        token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
+        channel = self.discord_channel_id(token, str(item["discord"])) if token else None
+        if not channel:
+            return 0
+        text = re.sub(r"<#([^\d>][^>]*)>", lambda m: f"<#{c}>" if (c := self.discord_channel_id(token, m[1])) else f"#{m[1]}",
+                      str(item["text"]).strip())
+        self.store.set_setting(key, today)  # före: hellre missad än två gånger
+        try:
+            discord_api(token, "POST", f"/channels/{channel}/messages", {
+                "allowed_mentions": {"parse": []}, "embeds": [{"title": item["title"], "description": text, "color": DISCORD_GOLD}]})
+        except (NotifyError, OSError) as e:
+            if never_arrived(e):
+                self.store.set_setting(key, "")  # nytt försök nästa körning
+            log.warning("Kunde inte skriva en nyhet i Discord (%s)", getattr(e, "status", type(e).__name__))
+            return 0
+        log.info("Skrev en nyhet i Discord.")
+        return 1
+
     def group_news(self, today: str | None = None) -> int:
         """Nyheter till gruppen (news i config.yaml): var och en skrivs en gång, senast den dag som står i until."""
         tg = next((n for n in self.notifiers if isinstance(n, TelegramNotifier)), None)
@@ -7835,6 +7855,9 @@ class Bot:
         for item in self.cfg.get("news") or []:
             key = f"news:{item['id']}"
             if self.store.get_setting(key) or str(item["until"]) < today:
+                continue
+            if item.get("discord"):
+                sent += self.discord_news(item, key, today)
                 continue
             buttons = menu_links(self.store.get_setting("bot:username") or "", *(item.get("buttons") or []))
             self.store.set_setting(key, today)  # före: hellre missad än två gånger
