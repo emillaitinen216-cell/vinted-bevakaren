@@ -4971,6 +4971,13 @@ class DiscordSetupTests(unittest.TestCase):
         grants = [path for m, path, p in calls if m == "PUT" and path.endswith("/roles/77")]
         self.assertEqual(grants, ["/guilds/9/members/7/roles/77"])                    # en gång, inte för boten
 
+    def test_telegram_gets_more_time_for_photos(self):
+        waits = []
+        with mock.patch.object(vb, "open_url", side_effect=lambda req, timeout: waits.append(timeout) or io.BytesIO(b"{}")):
+            vb.http_post_json("https://api.telegram.org/botX/sendPhoto", {})
+            vb.http_post_json("https://api.telegram.org/botX/sendMessage", {})
+        self.assertEqual(waits, [vb.PHOTO_TIMEOUT, 20])
+
     def test_vip_count_is_shown_in_discord(self):
         store, _ = self.store()
         api, calls = self.fake_discord([{"id": "70", "type": 2, "name": "💎 VIP-medlemmar: –"},

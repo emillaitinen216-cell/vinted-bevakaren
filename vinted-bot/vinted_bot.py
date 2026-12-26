@@ -820,7 +820,11 @@ def open_url(req: urllib.request.Request, timeout: float):
             time.sleep(wait)
 
 
-def http_post_json(url: str, payload: dict, timeout: float = 20):
+PHOTO_TIMEOUT = 60  # Telegram hämtar bilden från Vinted innan det svarar, och det kan ta mer än 20 s
+
+
+def http_post_json(url: str, payload: dict, timeout: float | None = None):
+    timeout = timeout or (PHOTO_TIMEOUT if url.endswith("/sendPhoto") else 20)
     req = urllib.request.Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
