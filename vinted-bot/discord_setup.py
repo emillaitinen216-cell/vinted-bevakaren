@@ -276,11 +276,12 @@ def layout(link: str, pinned: list[dict] | None = None, cfg: dict | None = None)
                              ("Gratis", "3 per dag", True), ("💎 VIP", "Utan gräns", True)]))),
             ("bjud-in", "Bjud in 5 – få VIP för halva priset", False, message(
                 card("📨 Bjud in 5 vänner – VIP för halva priset",
-                     "**1.** Tryck på servernamnet, sedan **Bjud in folk**, och kopiera din länk.",
+                     "**1.** Tryck på knappen här under och kopiera din egen länk.",
                      "**2.** Skicka den till kompisar som gillar att köpa och sälja kläder.",
                      "**3.** När 5 har gått med via *din* länk skickar boten en rabattkod till dig privat.",
                      color=vb.DISCORD_GOLD,
-                     footer="Skriv vad som helst här för att se hur många du har bjudit in."))),
+                     footer="Knappen visar också hur många du har bjudit in. Bara du ser svaret."),
+                buttons=[("🔗 Hämta min länk", f"id:{vb.INVITE_BUTTON}")])),
             ("legit-check", "Osäker på om något är äkta? Lägg upp bilder här", False, message(
                 card("🔍 Legitcheck",
                      "**Klistra in en Vinted-länk**, så svarar boten med en riskbedömning.",

@@ -1045,8 +1045,9 @@ def vip_count_text(count) -> str:
     return f"💎 **Just nu {count} VIP-medlemmar**"
 GATE_MARK = "Har du läst guiden?"  # det fästa meddelandet i #guide som man reagerar på
 # Roller man väljer själv genom att reagera i #välj-roller: emoji -> roll.
-# Knapparna i #köp-vip, #support och #guide, se discord_knappar.py
+# Knapparna i #köp-vip, #support, #guide och #bjud-in, se discord_knappar.py
 BUY_BUTTON, TICKET_BUTTON, GATE_BUTTON = "vip:kop", "support:ticket", "guide:klar"
+INVITE_BUTTON = "bjudin:lank"
 BUY_EMOJI, TICKET_EMOJI = "💳", "🎫"  # tryck på dem i #köp-vip och #support i stället för att skriva
 REACTION_ROLES = {
     "🌱": "🌱 Nybörjare", "🔁": "🔁 Reseller", "🏆": "🏆 Proffs",
@@ -6269,10 +6270,13 @@ class DiscordListener:
         self.join_link = next((v for _, v in store.settings_starting_with("join:link:")), "")
         for invite in self.api(self.token, "GET", f"/guilds/{guild}/invites") or []:
             inviter = str((invite.get("inviter") or {}).get("id") or "")
-            if not inviter or (invite.get("inviter") or {}).get("bot"):
-                continue
             key = f"discord:invite:{invite.get('code')}"
-            seen = int((store.get_setting(key) or "0:0").partition(":")[2] or 0)
+            owner, _, seen = (store.get_setting(key) or ":0").partition(":")
+            seen = int(seen or 0)
+            if (invite.get("inviter") or {}).get("bot"):
+                inviter = owner  # en länk som boten gjort åt en medlem, se my_link
+            if not inviter:
+                continue
             # Inbjudningar som tas bort eller går ut försvinner ur listan – det sparade antalet ligger kvar.
             store.set_setting(key, f"{inviter}:{max(seen, int(invite.get('uses') or 0))}")
         winners = []
@@ -6308,6 +6312,37 @@ class DiscordListener:
         except (NotifyError, KeyError, TypeError):
             return False
 
+    def my_link(self, message: dict, channel: str, store: "Store") -> dict | None:
+        """Någon tryckte på 🔗 Hämta min länk: en egen inbjudningslänk som aldrig går ut. Boten skapar den, och den som
+        tryckte sparas som ägare, så att de som går med räknas till hen. Ger svaret (syns bara för personen)."""
+        user = str(message["author"]["id"])
+        key = f"discord:mylink:{user}"
+        code = store.get_setting(key)
+        if code:
+            try:
+                self.api(self.token, "GET", f"/invites/{code}")
+            except NotifyError as e:
+                if e.status != 404:
+                    raise
+                code = None  # länken är borttagen – gör en ny
+        if not code:
+            # Länken går till #guide, den enda kanalen som den som är ny ser.
+            made = self.api(self.token, "POST", f"/channels/{self.channel(store, 'guide') or channel}/invites",
+                            {"max_age": 0, "max_uses": 0, "unique": True}) or {}
+            code = str(made.get("code") or "")
+            if not code:
+                return None
+            store.set_setting(f"discord:invite:{code}", f"{user}:0")
+            store.set_setting(key, code)
+            log.info("Discord: gjorde en inbjudningslänk åt en medlem")
+        url, count, reward = f"https://discord.gg/{code}", self.invite_counts(store).get(user, 0), store.referral_code(user)
+        return {"content": url, "embeds": [{"title": "🔗 Din egen inbjudningslänk", "color": DISCORD_GOLD, "description": "\n".join([
+            "**Mobil:** håll fingret på länken här ovanför och välj kopiera.",
+            f"**Dator:** peka på rutan och tryck på kopieringssymbolen.\n```\n{url}\n```",
+            f"🎟️ Din rabattkod för VIP: `{reward}`" if reward else
+            f"📨 **{min(count, self.REFERRALS)} av {self.REFERRALS}** har gått med. När alla {self.REFERRALS} är med får du "
+            "VIP för halva priset."])}]}
+
     def invite_status(self, message: dict, channel: str, store: "Store") -> None:
         user = str((message.get("author") or {}).get("id"))
         count = self.invite_counts(store).get(user, 0)
@@ -6320,8 +6355,8 @@ class DiscordListener:
             left = self.REFERRALS - count
             lines = [f"📨 Du har bjudit in **{count} av {self.REFERRALS}** som gått med.",
                      f"Bjud in {left} till så får du **VIP för halva priset**!",
-                     "Så gör du: högerklicka på servern (eller tryck på servernamnet) › **Bjud in folk** › kopiera din "
-                     "länk och skicka den till kompisar. Bara de som går med via *din* länk räknas."]
+                     "Så gör du: tryck på **Hämta min länk** under det fästa inlägget här och skicka länken till "
+                     "kompisar. Bara de som går med via *din* länk räknas."]
         self.api(self.token, "POST", f"/channels/{channel}/messages", {
             "content": "\n".join(lines),
             "message_reference": {"message_id": str(message["id"]), "fail_if_not_exists": False},

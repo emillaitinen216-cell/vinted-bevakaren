@@ -5213,6 +5213,45 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertTrue(store.redeem_referral_code(code, 555))               # samma person igen går bra
         self.assertFalse(store.redeem_referral_code(code, 556))              # någon annan: nej
 
+    def test_the_invite_button_gives_a_personal_link_that_counts(self):
+        import discord_knappar
+        store, listener, inbox, calls = self.discord_listener([{"id": "88", "type": 0, "name": "bjud-in"},
+                                                               {"id": "58", "type": 0, "name": "guide"}])
+        real, invites, gone = listener.api, [], []
+
+        def discord(token, method, path, payload=None, timeout=20):
+            calls.append((method, path, payload))
+            if path.endswith("/invites"):
+                if method == "POST":
+                    invites.append({"code": f"kod{len(invites)}", "uses": 0, "inviter": {"id": "99", "bot": True}})
+                    return invites[-1]
+                return [dict(i) for i in invites] + [{"code": "botens", "uses": 9, "inviter": {"id": "99", "bot": True}}]
+            if path.startswith("/invites/"):
+                if gone:
+                    raise vb.NotifyError(404, "Unknown Invite")
+                return {}
+            return real(token, method, path, payload, timeout)
+        listener.api = discord
+        buttons = discord_knappar.ButtonListener("tok", listener.db_path, listener)
+
+        def press():
+            snowflake = str((int(time.time() * 1000) - 1420070400000) << 22)
+            buttons.pressed({"id": snowflake, "token": "t", "type": 3, "application_id": "77", "channel_id": "88",
+                             "data": {"custom_id": vb.INVITE_BUTTON}, "member": {"user": {"id": "7"}}}, store)
+            return [c[2] for c in calls if c[1].endswith("/@original")][-1]
+        self.assertEqual(press()["content"], "https://discord.gg/kod0")                # bara länken, så att den går att kopiera
+        self.assertIn(("POST", "/channels/58/invites", {"max_age": 0, "max_uses": 0, "unique": True}), calls)
+        invites[0]["uses"] = 3
+        listener.check_invites(store)
+        self.assertEqual(listener.invite_counts(store), {"7": 3})                      # inte botens egna inbjudningar
+        again = press()
+        self.assertEqual((again["content"], len(invites)), ("https://discord.gg/kod0", 1))
+        self.assertIn("**3 av 5**", again["embeds"][0]["description"])
+        gone.append(1)
+        self.assertEqual(press()["content"], "https://discord.gg/kod1")
+        listener.check_invites(store)
+        self.assertEqual(listener.invite_counts(store), {"7": 3})                      # det gamla antalet finns kvar
+
     def test_vip_verification_gives_role_and_hides_the_code(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "77", "type": 0, "name": "verifiera"}])
         real = listener.api

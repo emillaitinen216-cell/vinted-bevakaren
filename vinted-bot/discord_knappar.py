@@ -1,4 +1,4 @@
-"""Riktiga knappar i Discord: 💳 Köp VIP, 🎫 Skapa ticket och ✅ Jag har läst guiden.
+"""Riktiga knappar i Discord: 💳 Köp VIP, 🎫 Skapa ticket, ✅ Jag har läst guiden, 🔗 Hämta min länk.
 
 Ett tryck på en knapp skickas bara till en bot som är ansluten till Discords gateway (en öppen anslutning), och ska
 besvaras inom tre sekunder. Boten körs i omgångar på tio minuter. Mellan två omgångar är den borta ungefär en halv
@@ -121,7 +121,7 @@ class ButtonListener:
         """Någon tryckte på en knapp: svara direkt (syns bara för personen) och gör det knappen är till för."""
         button = str((press.get("data") or {}).get("custom_id"))
         todo = {vb.BUY_BUTTON: ("köp-vip", self.listener.buy_vip), vb.TICKET_BUTTON: ("support", self.listener.open_ticket),
-                vb.GATE_BUTTON: ("guide", self.listener.let_in)}.get(button)
+                vb.GATE_BUTTON: ("guide", self.listener.let_in), vb.INVITE_BUTTON: ("bjud-in", self.listener.my_link)}.get(button)
         if press.get("type") != 3 or not todo:
             return
         user = (press.get("member") or {}).get("user") or press.get("user") or {}
@@ -149,7 +149,10 @@ class ButtonListener:
             pass  # det är gjort, och i en tråd har personen fått en notis
 
     def answer(self, button: str, done, store: "vb.Store") -> dict:
-        """Svaret till den som tryckte. done: trådens id, eller True för guiden. Tomt = det gick inte."""
+        """Svaret till den som tryckte. done: trådens id, True för guiden eller hela svaret för
+        inbjudningslänken. Tomt = det gick inte."""
+        if button == vb.INVITE_BUTTON:
+            return done or {"content": "Det gick inte att hämta länken just nu. Tryck en gång till om en minut."}
         if button == vb.GATE_BUTTON:
             check = done and self.listener.channel(store, "prischeck")
             return {"content": "Det gick inte att öppna servern just nu. Tryck en gång till om en minut." if not done else

@@ -498,7 +498,8 @@ ingen webhook. Boten gör då dessutom det här i Discord:
 - **📨 Bjud in 5 – VIP för halva priset:** boten räknar hur många som gått med via varje
   medlems egna inbjudningslänkar (kollas varje minut). Vid 5 får medlemmen en engångskod
   (`VIP50-…`) privat. Koden skrivs till Telegram-boten i ansökan, och skärmdumpen till dig
-  visar då *Rabattkod: halva priset*. I #bjud-in ser man hur många man har bjudit in.
+  visar då *Rabattkod: halva priset*. I #bjud-in ger knappen **🔗 Hämta min länk** var och en
+  sin egen länk och visar hur många man har bjudit in.
   Stängs av med `discord_referrals: false`.
 - **📊 Veckans inbjudare:** varje söndag de fem som bjudit in flest under veckan, i #bjud-in.
 - **💎 VIP-roll:** VIP-medlemmar skriver `/discord` privat till Telegram-boten och klistrar in
