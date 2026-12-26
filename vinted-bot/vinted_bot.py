@@ -2074,7 +2074,7 @@ def telegram_setup(cfg: dict, env_path: Path, ask=ask_pasted, api=telegram_api, 
 
 class Store:
     def __init__(self, path: str | Path):
-        self.db = sqlite3.connect(str(path))
+        self.db = sqlite3.connect(str(path), timeout=60)  # sökningen och lyssnarna skriver i samma fil och får vänta på varandra
         upgrading = self.db.execute("SELECT 1 FROM sqlite_master WHERE name = 'seen_by'").fetchone() is None
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS seen (
@@ -5589,6 +5589,10 @@ class DiscordListener:
                     time.sleep(30)
                 except OSError:
                     time.sleep(15)
+                except sqlite3.OperationalError as e:  # databasen upptagen – försök igen i stället för att sluta lyssna
+                    log.warning("Discord: databasen svarade inte (%s) – försöker igen", e)
+                    store.db.rollback()
+                    time.sleep(5)
                 time.sleep(5)
         except Exception:
             log.exception("Discord: oväntat fel – slutar lyssna")

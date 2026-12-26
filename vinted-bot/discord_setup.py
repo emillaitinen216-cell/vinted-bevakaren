@@ -141,12 +141,15 @@ def vip_card(link: str, cfg: dict | None = None) -> dict:
 def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0,
           cfg: dict | None = None) -> list[dict]:
     """De fyra fästa inläggen i #guide. topics: flik -> {märke: söks extra ofta}, ur config.yaml.
-    Inga kanalknappar här: den som inte tryckt på ✅ än ser inte de andra kanalerna."""
+    Inga kanallänkar eller kanalknappar här: för den som inte tryckt på ✅ än
+    visar Discord dem som ”Ingen behörighet”. Kanalernas namn skrivs därför som vanlig text."""
     looking = f"{searches} sökningar på herrkläder och skor" if searches else "Herrkläder och skor"
     brands = [f"**{t}**\n" + ", ".join(n + (" ⚡" if hot else "") for n, hot in b.items()) for t, b in (topics or {}).items()]
     return [
         message(
             card("📖 VintedSnipes – guiden",
+                 f"👇 **Ser du bara den här kanalen?** Tryck på {vb.GATE_EMOJI} längst ner, så öppnas resten av servern.",
+                 "",
                  "**Underprisade märkesplagg från Vinted, direkt i mobilen.** En bot söker igenom Vinted dygnet runt och "
                  "skickar plagg som går att köpa billigt och sälja vidare med vinst.",
                  "",
@@ -182,25 +185,25 @@ def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0,
             *([card("🏷️ Märkena", "\n\n".join(brands)[:MAX_EMBED], footer="⚡ = söks extra ofta")] if brands else [])),
         message(
             card("💬 Gratis för alla",
-                 fields=[("Prischeck", "<#prischeck>, 3 per dag", True), ("Legitcheck", "<#legit-check>, 3 per dag", True),
-                         ("Sålda fynd", "<#sålda-fynd>", True)]),
+                 fields=[("Prischeck", "**#prischeck**, 3 per dag", True), ("Legitcheck", "**#legit-check**, 3 per dag", True),
+                         ("Sålda fynd", "**#sålda-fynd**", True)]),
             card(f"💎 VIP – {vb.vip_price(cfg or {})} kr",
                  *([f"{price_text(cfg)}."] if vb.current_offer(cfg or {}) else []),
-                 f"Med en rabattkod från <#bjud-in> betalar du **{vb.reduced_price(cfg or {})} kr**. Du betalar med Swish.",
+                 f"Med en rabattkod från **#bjud-in** betalar du **{vb.reduced_price(cfg or {})} kr**. Du betalar med Swish.",
                  color=vb.DISCORD_GOLD,
                  fields=[("Du får", "\n".join([
                              "• Telegram-gruppen med allt ovan",
-                             "• Alla fynd live i <#vip-fynd> och en kanal per märke",
+                             "• Alla fynd live i **#vip-fynd** och en kanal per märke",
                              "• Prischeck och legitcheck utan gräns",
                              "• Egen bokföring i Telegram: vinst, marginal och lager",
-                             "• Annonstext i <#vip-säljhjälp> och marknadsrapport varje måndag"])),
-                         ("Köp här i Discord", "Tryck på 💳 i <#köp-vip>. Du får en privat tråd med pris och betalning, och "
+                             "• Annonstext i **#vip-säljhjälp** och marknadsrapport varje måndag"])),
+                         ("Köp här i Discord", "Tryck på 💳 i **#köp-vip**. Du får en privat tråd med pris och betalning, och "
                                                "inbjudan till Telegram-gruppen när betalningen är godkänd."),
-                         ("Köp via Telegram", "Ansökningslänken finns i <#vip-telegram>. Har du en rabattkod (VIP50-…) "
+                         ("Köp via Telegram", "Ansökningslänken finns i **#vip-telegram**. Har du en rabattkod (VIP50-…) "
                                               "skriver du den först."),
-                         ("Halva priset", "Bjud in 5 vänner som går med här. Se <#bjud-in>.")]),
+                         ("Halva priset", "Bjud in 5 vänner som går med här. Se **#bjud-in**.")]),
             card("🎫 Hjälp och bra att veta",
-                 "Problem eller frågor? Tryck på 🎫 i <#support>, så får du en privat ticket.",
+                 "Problem eller frågor? Tryck på 🎫 i **#support**, så får du en privat ticket.",
                  "",
                  "• Gör en legitcheck och be om bilder på etiketterna innan du köper.",
                  "• Betala alltid med **Köp nu** på Vinted, aldrig med Swish eller länkar i chatten.",

@@ -4736,7 +4736,9 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertTrue(guide[0].startswith("📖 VintedSnipes"))
         self.assertTrue(all(len(t) <= 5500 for t in posts))                # Discords gräns: 6000 tecken per inlägg
         self.assertFalse(any(p["components"] for p in sent[:4]))           # kanalerna syns inte förrän man tryckt ✅
-        self.assertNotIn("<#köp-vip>", "".join(guide))                     # kanallänkarna är riktiga
+        self.assertNotIn("<#", "".join(posts[:4]))                         # låsta kanaler visas annars som "Ingen behörighet"
+        self.assertIn("#köp-vip", guide[2])
+        self.assertIn("Tryck på ✅ längst ner", guide[0])
         self.assertIn("https://t.me/+ansok", vip)
         self.assertNotIn("<#sålda-fynd>", vip)                              # blev en riktig kanallänk
         self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/pins/" in c[1]]), len(posts))  # alla fästs
@@ -4765,6 +4767,20 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertIn(vb.GATE_MARK, vb.discord_text(old[3]))                             # samma inlägg, så ✅ fungerar vidare
         self.assertEqual((rules["content"], rules["flags"]), ("", 0))
         self.assertEqual(theirs["content"], "ägarens eget")
+
+    def test_a_busy_database_does_not_stop_the_discord_listener(self):
+        store, listener, inbox, calls = self.discord_listener([])
+        polls = []
+
+        def poll(store):
+            polls.append(1)
+            if len(polls) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return False
+        listener.poll = poll
+        with mock.patch.object(vb.time, "sleep"), self.assertLogs(vb.log, "WARNING"):
+            listener.run()
+        self.assertEqual(len(polls), 2)
 
     def test_tapping_the_emoji_opens_a_purchase_or_ticket_once(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "61", "type": 0, "name": "köp-vip"},
