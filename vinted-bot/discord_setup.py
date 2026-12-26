@@ -87,6 +87,10 @@ def payload_for(msg: dict, channels: dict[str, str], guild_id: str) -> dict:
     out = json.loads(text)
     buttons = []
     for label, target in msg["buttons"]:
+        if target.startswith("id:"):  # en riktig knapp som boten svarar på, se discord_knappar.py
+            emoji, _, text = label.partition(" ")
+            buttons.append({"type": 2, "style": 3, "label": text, "emoji": {"name": emoji}, "custom_id": target[3:]})
+            continue
         if target.startswith("#"):
             target = f"https://discord.com/channels/{guild_id}/{channels[target[1:]]}" if target[1:] in channels else ""
         if target:
@@ -103,7 +107,7 @@ def looks(msg: dict) -> tuple:
             [(s(e.get("title")), s(e.get("description")), e.get("color"), s((e.get("footer") or {}).get("text")),
               [(s(f.get("name")), s(f.get("value")), bool(f.get("inline"))) for f in e.get("fields") or []])
              for e in msg.get("embeds") or []],
-            [(b.get("label"), b.get("url")) for row in msg.get("components") or [] for b in row.get("components") or []],
+            [(b.get("label"), b.get("url") or b.get("custom_id")) for row in msg.get("components") or [] for b in row.get("components") or []],
             int(msg.get("flags") or 0) & 4)
 
 
@@ -133,7 +137,7 @@ def vip_card(link: str, cfg: dict | None = None) -> dict:
             ("Pris", price_text(cfg) + f", eller **{vb.reduced_price(cfg or {})} kr** med en kod från <#bjud-in>", True),
             ("Vad har sålts?", "Se <#sålda-fynd>", True),
             ("Så blir du medlem", "\n".join([
-                "**Här i Discord:** gå till <#köp-vip> och tryck på 💳",
+                "**Här i Discord:** gå till <#köp-vip> och tryck på **Köp VIP**",
                 "**I Telegram:** " + ("tryck på **Ansök i Telegram** här under" if link else "fråga en admin om länken")])),
         ]), buttons=[("Köp VIP", "#köp-vip")] + ([("Ansök i Telegram", link)] if link else []))
 
@@ -197,7 +201,7 @@ def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0,
                              "• Prischeck och legitcheck utan gräns",
                              "• Egen bokföring i Telegram: vinst, marginal och lager",
                              "• Annonstext i **#vip-säljhjälp** och marknadsrapport varje måndag"])),
-                         ("Köp här i Discord", "Tryck på 💳 i **#köp-vip**. Du får en privat tråd med pris och betalning, och "
+                         ("Köp här i Discord", "Tryck på knappen **Köp VIP** i **#köp-vip**. Du får en privat tråd med pris och betalning, och "
                                                "inbjudan till Telegram-gruppen när betalningen är godkänd."),
                          ("Köp via Telegram", "Ansökningslänken finns i **#vip-telegram**. Har du en rabattkod (VIP50-…) "
                                               "skriver du den först."),
@@ -298,7 +302,7 @@ def layout(link: str, pinned: list[dict] | None = None, cfg: dict | None = None)
         ("💎 VIP", [
             ("köp-vip", "Köp VIP här – skriv köp så öppnas en privat tråd", False, message(
                 card("💳 Köp VIP",
-                     f"**Tryck på {vb.BUY_EMOJI} här under**, eller skriv `köp` i kanalen.",
+                     "**Tryck på knappen här under**, eller skriv `köp` i kanalen.",
                      "",
                      "Du får en **privat tråd** som bara du och ägaren ser, med pris och hur du betalar.",
                      color=vb.DISCORD_GOLD,
@@ -307,7 +311,7 @@ def layout(link: str, pinned: list[dict] | None = None, cfg: dict | None = None)
                              ("3. Få rollen 💎 VIP här", "Skriv `/discord` till Telegram-boten (eller tryck på **⚙️ Mer** › "
                                                          "**💎 Koppla Discord**) och klistra in koden i <#verifiera>.")],
                      footer="🎟️ Har du en rabattkod (VIP50-…)? Skriv den i tråden innan du betalar."),
-                react=(vb.BUY_EMOJI,))),
+                buttons=[(f"{vb.BUY_EMOJI} Köp VIP", f"id:{vb.BUY_BUTTON}")])),
             ("verifiera", "VIP i Telegram? Koppla ditt Discord-konto här", False, message(
                 card("💎 Koppla ditt VIP",
                      "**1.** Öppna den privata chatten med Telegram-boten och skriv `/discord` (eller tryck på **⚙️ Mer** › "
@@ -453,9 +457,13 @@ def refresh_posts(token: str, guild_id: str, name: str, posts: list[dict], chann
                 api(token, "PUT", f"/channels/{channel}/pins/{msg['id']}")
             except vb.NotifyError:
                 pass  # fästa är bara en bonus
-        if post["react"]:  # boten reagerar först, så att man bara behöver trycka
+        if post["react"] or any(t.startswith("id:") for _, t in post["buttons"]):
+            # boten reagerar först, så att man bara behöver trycka – och tar bort emojin när den blivit en knapp
             full = api(token, "GET", f"/channels/{channel}/messages/{msg['id']}") or {}  # fästa-listan saknar reaktioner
             mine = {(r.get("emoji") or {}).get("name") for r in full.get("reactions") or [] if r.get("me")}
+            for emoji in mine - set(post["react"]):
+                api(token, "DELETE", f"/channels/{channel}/messages/{msg['id']}/reactions/{urllib.parse.quote(emoji)}")
+                changed = True
             for emoji in post["react"]:
                 if emoji not in mine:
                     try:

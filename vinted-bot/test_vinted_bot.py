@@ -4742,7 +4742,7 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertIn("https://t.me/+ansok", vip)
         self.assertNotIn("<#sålda-fynd>", vip)                              # blev en riktig kanallänk
         self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/pins/" in c[1]]), len(posts))  # alla fästs
-        self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/reactions/" in c[1]]), len(vb.REACTION_ROLES) + 3)  # + ✅ i guiden, 💳 och 🎫
+        self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/reactions/" in c[1]]), len(vb.REACTION_ROLES) + 2)  # + ✅ i guiden och 🎫
         calls.clear()
         self.assertEqual(discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0), [])  # andra gången: inget nytt
         self.assertEqual([c for c in calls if c[0] != "GET"], [])
@@ -4767,6 +4767,74 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertIn(vb.GATE_MARK, vb.discord_text(old[3]))                             # samma inlägg, så ✅ fungerar vidare
         self.assertEqual((rules["content"], rules["flags"]), ("", 0))
         self.assertEqual(theirs["content"], "ägarens eget")
+
+    def test_the_buy_button_opens_a_thread_and_presses_between_runs_are_not_lost(self):
+        import threading
+        from websockets.exceptions import ConnectionClosed
+        from websockets.sync.server import serve
+        import discord_knappar
+        store, listener, inbox, calls = self.discord_listener([{"id": "61", "type": 0, "name": "köp-vip"}])
+        hello, plain, late = [], listener.api, []
+
+        def api(token, method, path, payload=None, timeout=20):
+            if late and path.endswith("/callback"):
+                raise vb.NotifyError(404, "Unknown interaction")
+            return plain(token, method, path, payload, timeout)
+        listener.api = api
+
+        def press(number, user):
+            snowflake = str(((int(time.time() * 1000) - 1420070400000) << 22) + number)
+            return {"op": 0, "s": number, "t": "INTERACTION_CREATE", "d": {
+                "id": snowflake, "token": f"t{number}", "type": 3, "application_id": "77", "channel_id": "61",
+                "data": {"custom_id": vb.BUY_BUTTON}, "member": {"user": {"id": user, "username": "Kim"}}}}
+
+        def gateway(ws):
+            ws.send(json.dumps({"op": 10, "d": {"heartbeat_interval": 100}}))
+            while True:
+                try:
+                    got = json.loads(ws.recv())
+                except ConnectionClosed as e:
+                    hello.append(e.rcvd.code)
+                    return
+                if got["op"] == 1:
+                    ws.send(json.dumps({"op": 11}))
+                    continue
+                hello.append(got)
+                if got["op"] == 2:
+                    ws.send(json.dumps({"op": 0, "s": 1, "t": "READY", "d": {"session_id": "S", "resume_gateway_url": address}}))
+                    ws.send(json.dumps(press(2, "7")))
+                else:                                                # det som hände mellan körningarna
+                    ws.send(json.dumps(press(3, "8")))
+                    ws.send(json.dumps({"op": 0, "s": 4, "t": "RESUMED", "d": {}}))
+        with serve(gateway, "127.0.0.1", 0) as server:
+            address = "ws://127.0.0.1:%d" % server.socket.getsockname()[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            with mock.patch.object(discord_knappar, "GATEWAY", address):
+                discord_knappar.ButtonListener("tok", listener.db_path, listener).run(time.monotonic() + 0.6)
+                first = list(calls)
+                late.append(1)
+                discord_knappar.ButtonListener("tok", listener.db_path, listener).run(time.monotonic() + 0.6)
+            server.shutdown()
+        self.assertEqual([h if isinstance(h, int) else h["op"] for h in hello], [2, 4000, 6, 4000])  # sessionen lever vidare
+        self.assertEqual((hello[2]["d"]["session_id"], hello[2]["d"]["seq"]), ("S", 2))
+        paths = [c[1] for c in first]
+        self.assertLess(next(i for i, p in enumerate(paths) if p.endswith("/callback")), paths.index("/channels/61/threads"))
+        answer = next(c[2] for c in first if c[1] == "/webhooks/77/t2/messages/@original")
+        self.assertIn("/channels/9/", answer["components"][0]["components"][0]["url"])
+        self.assertTrue(json.loads(store.get_setting("dpay:user:7"))["thread"])
+        self.assertTrue(json.loads(store.get_setting("dpay:user:8"))["thread"])       # öppnas fast svaret kom för sent
+        self.assertFalse([c for c in calls if "t3/messages" in c[1]])
+
+    def test_the_buy_post_gets_a_button_instead_of_the_emoji(self):
+        api, calls = self.fake_discord([{"id": "61", "type": 0, "name": "köp-vip"}])
+        old = api("tok", "POST", "/channels/61/messages", {"content": "gammalt"})
+        api("tok", "PUT", f"/channels/61/pins/{old['id']}")
+        api("tok", "PUT", f"/channels/61/messages/{old['id']}/reactions/{vb.urllib.parse.quote(vb.BUY_EMOJI)}/@me")
+        with mock.patch("builtins.print"):
+            discord_setup.build("tok", None, "", api=api, pause=0)
+        button = old["components"][0]["components"][0]
+        self.assertEqual((button["label"], button["emoji"]["name"], button["custom_id"]), ("Köp VIP", "💳", vb.BUY_BUTTON))
+        self.assertEqual([c[1].split("/")[-2] for c in calls if c[0] == "DELETE"], ["reactions"])
 
     def test_a_busy_database_does_not_stop_the_discord_listener(self):
         store, listener, inbox, calls = self.discord_listener([])

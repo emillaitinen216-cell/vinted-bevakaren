@@ -521,7 +521,8 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   ger halva priset första perioden. Medlemmen ändrar kort eller avslutar med `/prenumeration`. Var 6:e
   timme kollar boten prenumerationerna och tar bort den vars prenumeration avslutats eller inte betalats.
   Ingen server eller webhook behövs. Swish via `/betalinfo` finns kvar bredvid.
-- **💳 Köp VIP i Discord:** i #köp-vip trycker man på 💳 under det fästa inlägget, eller skriver *köp*.
+- **💳 Köp VIP i Discord:** i #köp-vip trycker man på knappen **💳 Köp VIP**, eller skriver *köp*.
+  (Knappen kräver att boten är ansluten till Discord, se `discord_knappar.py`.)
   På samma sätt öppnar 🎫 i #support en ticket. Boten tar bort meddelandet och öppnar
   en privat tråd (bara köparen och du ser den) med priset från `/betalinfo`. Köparen skickar en
   skärmdump på betalningen i tråden, och den kommer till din ansökningschatt i Telegram med

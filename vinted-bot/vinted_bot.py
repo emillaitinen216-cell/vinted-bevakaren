@@ -51,6 +51,7 @@ except Exception:  # saknas tidszonsdata: nära nog
     STOCKHOLM = timezone(timedelta(hours=1))
 
 log = logging.getLogger("vinted-bot")
+sys.modules.setdefault("vinted_bot", sys.modules[__name__])  # startad direkt: discord_knappar.py ska få samma modul, inte en kopia
 HERE = Path(__file__).resolve().parent
 
 # Tyst läge (--tyst): skriv inte ut fynd, chattnamn eller chat-id i loggen. För körningar vars loggar
@@ -1044,6 +1045,7 @@ def vip_count_text(count) -> str:
     return f"💎 **Just nu {count} VIP-medlemmar**"
 GATE_MARK = "Har du läst guiden?"  # det fästa meddelandet i #guide som man reagerar på
 # Roller man väljer själv genom att reagera i #välj-roller: emoji -> roll.
+BUY_BUTTON = "vip:kop"  # knappen 💳 Köp VIP i #köp-vip, se discord_knappar.py
 BUY_EMOJI, TICKET_EMOJI = "💳", "🎫"  # tryck på dem i #köp-vip och #support i stället för att skriva
 REACTION_ROLES = {
     "🌱": "🌱 Nybörjare", "🔁": "🔁 Reseller", "🏆": "🏆 Proffs",
@@ -5776,8 +5778,9 @@ class DiscordListener:
                                               fixed_chat=os.environ.get("TELEGRAM_CHAT_ID") or None)
         return self.telegram
 
-    def buy_vip(self, message: dict, channel: str, store: "Store") -> None:
-        """Någon skrev i #köp-vip: öppna en privat tråd (bara personen och ägaren ser den) med pris och betalning."""
+    def buy_vip(self, message: dict, channel: str, store: "Store") -> str | None:
+        """Någon tryckte på knappen eller skrev i #köp-vip: öppna en privat tråd (bara personen och ägaren ser den)
+        med pris och betalning. Ger trådens id."""
         author = message.get("author") or {}
         user, name = str(author.get("id")), str(author.get("global_name") or author.get("username") or "Någon")[:40]
         if message.get("id"):  # (inget meddelande om personen tryckte på emojin)
@@ -5791,14 +5794,14 @@ class DiscordListener:
             try:
                 self.api(self.token, "POST", f"/channels/{state['thread']}/messages", {
                     "content": f"<@{user}> din köptråd är här 👇", "allowed_mentions": {"users": [user]}})
-                return
+                return str(state["thread"])
             except NotifyError:
                 pass  # tråden är borttagen – gör en ny
         thread = self.api(self.token, "POST", f"/channels/{channel}/threads", {
             "name": f"VIP – {name}"[:90], "type": 12, "invitable": False, "auto_archive_duration": 10080})
         thread_id = str((thread or {}).get("id") or "")
         if not thread_id:
-            return
+            return None
         self.api(self.token, "PUT", f"/channels/{thread_id}/thread-members/{user}")
         owner_added = self.add_owner(thread_id, store)
         pay = pay_text(self.cfg, (store.get_setting("join:payinfo") or "").strip())
@@ -5815,6 +5818,7 @@ class DiscordListener:
                                            "last": str((sent or {}).get("id") or "0"), "since": int(time.time()),
                                            "owner_added": owner_added}, ensure_ascii=False))
         log.info("Discord-köp: öppnade en köptråd")
+        return thread_id
 
     def owner_id(self, store: "Store") -> str | None:
         """Discord-id för serverns ägare (sparas), så att ägaren kan läggas till i de privata trådarna."""
@@ -8014,7 +8018,7 @@ class Bot:
                                 "• Fynden direkt i mobilen, med uträknad vinst och kopierisk",
                                 "• Egna bevakningar på vilket märke som helst",
                                 "• Prischeck och legitcheck utan gräns", "",
-                                f"Gå till <#{buy}> och tryck på 💳, så öppnas en privat tråd med hur du betalar."])}]})
+                                f"Gå till <#{buy}> och tryck på **Köp VIP**, så öppnas en privat tråd med hur du betalar."])}]})
         except (NotifyError, OSError) as e:
             if never_arrived(e):
                 self.store.set_setting(key + ":discord", "")
@@ -8634,7 +8638,7 @@ def main(argv: list[str] | None = None) -> int:
     bot = Bot(cfg, searches, client, store, notifiers, time_budget=args.time_budget, queue_undelivered=configured)
     if args.once:
         bot.block_cooldown = 75.0  # bara om tidsgränsen räcker, se Bot._run_search_or_wait
-    listener = None
+    listener = buttons = None
     until = started + args.listen if args.once and args.listen else None
     if until:
         bot.spare_end = until - 45  # lämna tid till dagens bästa och att spara databasen
@@ -8649,6 +8653,15 @@ def main(argv: list[str] | None = None) -> int:
             threading.Thread(target=DiscordListener(discord_token, db_path, cfg, searches,
                                                     load_legit_tips(HERE / "legit_tips.yaml")).run, args=(until,),
                              name="discord", daemon=True).start()
+            try:
+                import discord_knappar
+            except ImportError as e:  # utan websockets fungerar allt utom knapparna
+                log.warning("Discord-knapparna är av (%s) – kör pip install -r requirements.txt", e)
+            else:
+                buttons = threading.Thread(target=discord_knappar.ButtonListener(
+                    discord_token, db_path, DiscordListener(discord_token, db_path, cfg, searches)).run,
+                    args=(until,), name="discord-knappar", daemon=True)
+                buttons.start()
     try:
         if args.once:
             try:
@@ -8668,6 +8681,8 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         if listener and until:  # --once --lyssna: fortsätt svara på /legit tills tiden är slut
             listener.join(max(0.0, until - time.monotonic()) + 30)
+            if buttons:  # hinner spara sessionen, så att nästa körning får trycken som kommer emellan
+                buttons.join(max(0.0, until - time.monotonic()) + 10)
     return 0
 
 
