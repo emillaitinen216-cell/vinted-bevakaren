@@ -523,7 +523,7 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   Ingen server eller webhook behövs. Swish via `/betalinfo` finns kvar bredvid.
 - **💳 Köp VIP i Discord:** i #köp-vip trycker man på knappen **💳 Köp VIP**, eller skriver *köp*.
   (Knappen kräver att boten är ansluten till Discord, se `discord_knappar.py`.)
-  På samma sätt öppnar 🎫 i #support en ticket. Boten tar bort meddelandet och öppnar
+  På samma sätt öppnar **🎫 Skapa ticket** i #support en ticket, och **✅ Jag har läst guiden** i #guide resten av servern. Boten tar bort meddelandet och öppnar
   en privat tråd (bara köparen och du ser den) med priset från `/betalinfo`. Köparen skickar en
   skärmdump på betalningen i tråden, och den kommer till din ansökningschatt i Telegram med
   ✅ Godkänn och ❌ Neka. Godkänner du skapar boten en inbjudan till gruppen som fungerar en gång

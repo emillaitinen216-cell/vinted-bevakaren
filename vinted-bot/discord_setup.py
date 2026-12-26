@@ -145,14 +145,14 @@ def vip_card(link: str, cfg: dict | None = None) -> dict:
 def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0,
           cfg: dict | None = None) -> list[dict]:
     """De fyra fästa inläggen i #guide. topics: flik -> {märke: söks extra ofta}, ur config.yaml.
-    Inga kanallänkar eller kanalknappar här: för den som inte tryckt på ✅ än
+    Inga kanallänkar eller kanalknappar här: för den som inte tryckt på knappen längst ner än
     visar Discord dem som ”Ingen behörighet”. Kanalernas namn skrivs därför som vanlig text."""
     looking = f"{searches} sökningar på herrkläder och skor" if searches else "Herrkläder och skor"
     brands = [f"**{t}**\n" + ", ".join(n + (" ⚡" if hot else "") for n, hot in b.items()) for t, b in (topics or {}).items()]
     return [
         message(
             card("📖 VintedSnipes – guiden",
-                 f"👇 **Ser du bara den här kanalen?** Tryck på {vb.GATE_EMOJI} längst ner, så öppnas resten av servern.",
+                 "👇 **Ser du bara den här kanalen?** Tryck på den gröna knappen längst ner, så öppnas resten av servern.",
                  "",
                  "**Underprisade märkesplagg från Vinted, direkt i mobilen.** En bot söker igenom Vinted dygnet runt och "
                  "skickar plagg som går att köpa billigt och sälja vidare med vinst.",
@@ -207,7 +207,7 @@ def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0,
                                               "skriver du den först."),
                          ("Halva priset", "Bjud in 5 vänner som går med här. Se **#bjud-in**.")]),
             card("🎫 Hjälp och bra att veta",
-                 "Problem eller frågor? Tryck på 🎫 i **#support**, så får du en privat ticket.",
+                 "Problem eller frågor? Tryck på **Skapa ticket** i **#support**, så får du en privat ticket.",
                  "",
                  "• Gör en legitcheck och be om bilder på etiketterna innan du köper.",
                  "• Betala alltid med **Köp nu** på Vinted, aldrig med Swish eller länkar i chatten.",
@@ -216,8 +216,9 @@ def guide(topics: dict[str, dict[str, bool]] | None = None, searches: int = 0,
                  footer="VintedSnipes är fristående och inte kopplat till Vinted. Vinsterna är uppskattningar, inga löften.")),
         message(
             card(f"✅ {vb.GATE_MARK}",
-                 f"Tryck på {vb.GATE_EMOJI} här under, så låses resten av servern upp inom en halv minut."),
-            react=(vb.GATE_EMOJI,)),
+                 "Tryck på knappen här under, så öppnas resten av servern direkt.",
+                 footer="Händer inget? Vänta en minut, så öppnas den ändå."),
+            buttons=[(f"{vb.GATE_EMOJI} Jag har läst guiden", f"id:{vb.GATE_BUTTON}")]),
     ]
 
 
@@ -244,11 +245,11 @@ def layout(link: str, pinned: list[dict] | None = None, cfg: dict | None = None)
             ("vip-telegram", "Fynden direkt i mobilen", True, vip_card(link, cfg)),
             ("support", "Behöver du hjälp? Skriv här så öppnas en privat ticket", False, message(
                 card("🎫 Support",
-                     f"**Tryck på {vb.TICKET_EMOJI} här under**, eller skriv din fråga i kanalen.",
+                     "**Tryck på knappen här under**, eller skriv din fråga i kanalen.",
                      "",
                      "Du får en **privat tråd (ticket)** som bara du och ägaren ser. Svaret kommer i tråden.",
                      fields=[("Vill du köpa VIP?", "Gå till <#köp-vip> i stället.")]),
-                buttons=[("Köp VIP", "#köp-vip")], react=(vb.TICKET_EMOJI,))),
+                buttons=[(f"{vb.TICKET_EMOJI} Skapa ticket", f"id:{vb.TICKET_BUTTON}"), ("Köp VIP", "#köp-vip")])),
             ("välj-roller", "Reagera för att få roller", True, message(
                 card("🎭 Välj dina roller",
                      "Tryck på emojin under det här inlägget. Tryck igen för att ta bort rollen.",
@@ -458,11 +459,11 @@ def refresh_posts(token: str, guild_id: str, name: str, posts: list[dict], chann
             except vb.NotifyError:
                 pass  # fästa är bara en bonus
         if post["react"] or any(t.startswith("id:") for _, t in post["buttons"]):
-            # boten reagerar först, så att man bara behöver trycka – och tar bort emojin när den blivit en knapp
+            # boten reagerar först, så att man bara behöver trycka. Har emojin blivit en knapp tas alla tryck på den bort.
             full = api(token, "GET", f"/channels/{channel}/messages/{msg['id']}") or {}  # fästa-listan saknar reaktioner
             mine = {(r.get("emoji") or {}).get("name") for r in full.get("reactions") or [] if r.get("me")}
             for emoji in mine - set(post["react"]):
-                api(token, "DELETE", f"/channels/{channel}/messages/{msg['id']}/reactions/{urllib.parse.quote(emoji)}")
+                api(token, "DELETE", f"/channels/{channel}/messages/{msg['id']}/reactions/{urllib.parse.quote(emoji)}")  # allas
                 changed = True
             for emoji in post["react"]:
                 if emoji not in mine:
@@ -474,7 +475,7 @@ def refresh_posts(token: str, guild_id: str, name: str, posts: list[dict], chann
 
 
 def lock_server(token: str, guild_id: str, guide: str, api) -> bool:
-    """Nya medlemmar ser bara #guide tills de reagerat med ✅ (då får de rollen ✅ Medlem av boten).
+    """Nya medlemmar ser bara #guide tills de tryckt på knappen under guiden (då får de rollen ✅ Medlem av boten).
     Alla som redan är med får rollen först, så att ingen blir utelåst. Kräver Server Members Intent."""
     roles = api(token, "GET", f"/guilds/{guild_id}/roles") or []
     everyone = next((r for r in roles if str(r.get("id")) == str(guild_id)), None)
@@ -511,7 +512,7 @@ def lock_server(token: str, guild_id: str, guide: str, api) -> bool:
         api(token, "PUT", f"/channels/{guide}/permissions/{guild_id}", {k: want[k] for k in ("type", "allow", "deny")})
     if perms & VIEW:
         api(token, "PATCH", f"/guilds/{guild_id}/roles/{guild_id}", {"permissions": str(perms & ~VIEW)})
-        print(f"Servern är låst: nya medlemmar ser bara #guide tills de reagerat med {vb.GATE_EMOJI}. "
+        print(f"Servern är låst: nya medlemmar ser bara #guide tills de tryckt på knappen under guiden. "
               f"De {len(members)} som redan var med fick rollen {vb.DISCORD_MEMBER_ROLE}.")
     return True
 

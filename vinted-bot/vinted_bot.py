@@ -1045,7 +1045,8 @@ def vip_count_text(count) -> str:
     return f"💎 **Just nu {count} VIP-medlemmar**"
 GATE_MARK = "Har du läst guiden?"  # det fästa meddelandet i #guide som man reagerar på
 # Roller man väljer själv genom att reagera i #välj-roller: emoji -> roll.
-BUY_BUTTON = "vip:kop"  # knappen 💳 Köp VIP i #köp-vip, se discord_knappar.py
+# Knapparna i #köp-vip, #support och #guide, se discord_knappar.py
+BUY_BUTTON, TICKET_BUTTON, GATE_BUTTON = "vip:kop", "support:ticket", "guide:klar"
 BUY_EMOJI, TICKET_EMOJI = "💳", "🎫"  # tryck på dem i #köp-vip och #support i stället för att skriva
 REACTION_ROLES = {
     "🌱": "🌱 Nybörjare", "🔁": "🔁 Reseller", "🏆": "🏆 Proffs",
@@ -5694,10 +5695,9 @@ class DiscordListener:
                 return 0
             message = str(gate["id"])
             store.set_setting("discord:gate:message", message)
-        role = store.get_setting("discord:member_role") or discord_role(self.token, guild, DISCORD_MEMBER_ROLE, api=self.api)
+        role = self.member_role(store)
         if not role:
             return 0
-        store.set_setting("discord:member_role", role)
         users, after = [], "0"
         try:
             while True:
@@ -5725,6 +5725,25 @@ class DiscordListener:
             store.set_setting("discord:gate:done", json.dumps(sorted(done)))
             log.info("Discord: släppte in %d som läst guiden.", len(new))
         return len(new)
+
+    def member_role(self, store: "Store") -> str | None:
+        """Id för rollen ✅ Medlem (sparas)."""
+        role, guild = store.get_setting("discord:member_role"), self.guild()
+        if not role and guild and (role := discord_role(self.token, guild, DISCORD_MEMBER_ROLE, api=self.api)):
+            store.set_setting("discord:member_role", role)
+        return role or None
+
+    def let_in(self, message: dict, channel: str, store: "Store") -> bool:
+        """Någon tryckte på ✅ Jag har läst guiden: ge rollen direkt, så att resten av servern syns."""
+        user, guild, role = str(message["author"]["id"]), self.guild(), self.member_role(store)
+        if not guild or not role:
+            return False
+        self.api(self.token, "PUT", f"/guilds/{guild}/members/{user}/roles/{role}")
+        done = set(json.loads(store.get_setting("discord:gate:done") or "[]"))
+        if user not in done:
+            store.set_setting("discord:gate:done", json.dumps(sorted(done | {user})))
+            log.info("Discord: släppte in 1 som läst guiden.")
+        return True
 
     # ---- 💳 och 🎫 under de fästa inläggen: samma sak som att skriva i kanalen ----
 
@@ -5849,8 +5868,9 @@ class DiscordListener:
 
     # ---- Support: #support → privat ticket-tråd med ägaren, besked i Telegram ----
 
-    def open_ticket(self, message: dict, channel: str, store: "Store") -> None:
-        """Någon skrev i #support: frågan flyttas till en privat tråd som bara personen och ägaren ser."""
+    def open_ticket(self, message: dict, channel: str, store: "Store") -> str | None:
+        """Någon tryckte på knappen eller skrev i #support: en privat tråd som bara personen och ägaren ser. Det som
+        skrevs flyttas dit. Ger trådens id."""
         author = message.get("author") or {}
         user, name = str(author.get("id")), str(author.get("global_name") or author.get("username") or "Någon")[:40]
         text = str(message.get("content") or "").strip()
@@ -5868,8 +5888,9 @@ class DiscordListener:
                 self.api(self.token, "POST", f"/channels/{state['thread']}/messages", {
                     "content": f"<@{user}> skrev i #support:\n{question}" if question else f"<@{user}> din ticket är här 👇",
                     "allowed_mentions": {"users": [user]}})
-                self.notify_ticket(state["thread"], name, text, store, new=False)
-                return
+                if question:  # bara ett nytt tryck på knappen är inget att meddela ägaren om
+                    self.notify_ticket(state["thread"], name, text, store, new=False)
+                return str(state["thread"])
             except NotifyError:
                 pass  # tråden är borttagen – gör en ny
         number = int(store.get_setting("ticket:count") or 0) + 1
@@ -5878,7 +5899,7 @@ class DiscordListener:
             "name": f"Ticket #{number} – {name}"[:90], "type": 12, "invitable": False, "auto_archive_duration": 10080})
         thread_id = str((thread or {}).get("id") or "")
         if not thread_id:
-            return
+            return None
         self.api(self.token, "PUT", f"/channels/{thread_id}/thread-members/{user}")
         self.add_owner(thread_id, store)
         self.api(self.token, "POST", f"/channels/{thread_id}/messages", {
@@ -5891,6 +5912,7 @@ class DiscordListener:
                                            "since": int(time.time())}, ensure_ascii=False))
         self.notify_ticket(thread_id, name, text, store, new=True, number=number)
         log.info("Discord: öppnade en support-ticket")
+        return thread_id
 
     def notify_ticket(self, thread: str, name: str, text: str, store: "Store", new: bool, number: int = 0) -> None:
         """Besked till ägarens ansökningschatt i Telegram med en länk direkt till ticketen."""

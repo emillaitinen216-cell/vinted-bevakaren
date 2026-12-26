@@ -1,4 +1,4 @@
-"""Riktiga knappar i Discord ("💳 Köp VIP").
+"""Riktiga knappar i Discord: 💳 Köp VIP, 🎫 Skapa ticket och ✅ Jag har läst guiden.
 
 Ett tryck på en knapp skickas bara till en bot som är ansluten till Discords gateway (en öppen anslutning), och ska
 besvaras inom tre sekunder. Boten körs i omgångar på tio minuter. Mellan två omgångar är den borta ungefär en halv
@@ -118,33 +118,46 @@ class ButtonListener:
                     self.save(store)
 
     def pressed(self, press: dict, store: "vb.Store") -> None:
-        """Någon tryckte på en knapp: svara direkt (syns bara för personen), öppna tråden och länka till den."""
-        if press.get("type") != 3 or (press.get("data") or {}).get("custom_id") != vb.BUY_BUTTON:
+        """Någon tryckte på en knapp: svara direkt (syns bara för personen) och gör det knappen är till för."""
+        button = str((press.get("data") or {}).get("custom_id"))
+        todo = {vb.BUY_BUTTON: ("köp-vip", self.listener.buy_vip), vb.TICKET_BUTTON: ("support", self.listener.open_ticket),
+                vb.GATE_BUTTON: ("guide", self.listener.let_in)}.get(button)
+        if press.get("type") != 3 or not todo:
             return
         user = (press.get("member") or {}).get("user") or press.get("user") or {}
         age = time.time() - ((int(press["id"]) >> 22) + 1420070400000) / 1000
         if not user.get("id") or age > MAX_AGE:
             return
-        api, seen = self.listener.api, True
+        api, seen, done = self.listener.api, True, None
         try:
             api(self.token, "POST", f"/interactions/{press['id']}/{press['token']}/callback",
                 {"type": 5, "data": {"flags": EPHEMERAL}}, 5)
         except (vb.NotifyError, OSError):
-            seen = False  # för sent (trycket kom mellan två körningar) – tråden öppnas ändå
-        thread = None
+            seen = False  # för sent (trycket kom mellan två körningar) – det görs ändå
+        role, start = todo
         try:
-            channel = self.listener.channel(store, "köp-vip") or str(press.get("channel_id"))
-            thread = self.listener.buy_vip({"author": user}, channel, store)
+            done = start({"author": user}, self.listener.channel(store, role) or str(press.get("channel_id")), store)
         except (vb.NotifyError, OSError) as e:
-            log.warning("Discord-knapparna: kunde inte öppna en köptråd (%s)", getattr(e, "status", type(e).__name__))
+            log.warning("Discord-knapparna: trycket i #%s gick inte att utföra (%s)", role,
+                        getattr(e, "status", type(e).__name__))
         if not seen:
             return
-        link = self.listener.thread_link(thread)
-        answer = {"content": "Din privata köptråd är öppen. Där står priset och hur du betalar." if thread else
-                  "Det gick inte att öppna tråden just nu. Skriv `köp` här i kanalen, så försöker boten igen."}
-        if link:
-            answer["components"] = [{"type": 1, "components": [{"type": 2, "style": 5, "label": "Öppna din tråd", "url": link}]}]
         try:
-            api(self.token, "PATCH", f"/webhooks/{press['application_id']}/{press['token']}/messages/@original", answer)
+            api(self.token, "PATCH", f"/webhooks/{press['application_id']}/{press['token']}/messages/@original",
+                self.answer(button, done, store))
         except (vb.NotifyError, OSError):
-            pass  # tråden finns, och personen har fått en notis i den
+            pass  # det är gjort, och i en tråd har personen fått en notis
+
+    def answer(self, button: str, done, store: "vb.Store") -> dict:
+        """Svaret till den som tryckte. done: trådens id, eller True för guiden. Tomt = det gick inte."""
+        if button == vb.GATE_BUTTON:
+            check = done and self.listener.channel(store, "prischeck")
+            return {"content": "Det gick inte att öppna servern just nu. Tryck en gång till om en minut." if not done else
+                    "✅ Klart! Nu ser du hela servern." + (f" Börja gärna med en gratis prischeck i <#{check}>." if check else "")}
+        if not done:
+            return {"content": "Det gick inte att öppna tråden just nu. Skriv i kanalen i stället, så försöker boten igen."}
+        link = self.listener.thread_link(done)
+        return {"content": "Din privata köptråd är öppen. Där står priset och hur du betalar." if button == vb.BUY_BUTTON else
+                "Din ticket är öppen. Skriv vad du behöver hjälp med där, så svarar ägaren.",
+                "components": [{"type": 1, "components": [{"type": 2, "style": 5, "label": "Öppna din tråd", "url": link}]}]
+                if link else []}

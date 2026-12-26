@@ -4735,14 +4735,15 @@ class DiscordSetupTests(unittest.TestCase):
         guide = posts[:3]                                                  # #guide skapas först
         self.assertTrue(guide[0].startswith("📖 VintedSnipes"))
         self.assertTrue(all(len(t) <= 5500 for t in posts))                # Discords gräns: 6000 tecken per inlägg
-        self.assertFalse(any(p["components"] for p in sent[:4]))           # kanalerna syns inte förrän man tryckt ✅
+        self.assertFalse(any(p["components"] for p in sent[:3]))           # kanalerna syns inte förrän man tryckt på knappen
+        self.assertEqual(sent[3]["components"][0]["components"][0]["custom_id"], vb.GATE_BUTTON)
         self.assertNotIn("<#", "".join(posts[:4]))                         # låsta kanaler visas annars som "Ingen behörighet"
         self.assertIn("#köp-vip", guide[2])
-        self.assertIn("Tryck på ✅ längst ner", guide[0])
+        self.assertIn("Tryck på den gröna knappen längst ner", guide[0])
         self.assertIn("https://t.me/+ansok", vip)
         self.assertNotIn("<#sålda-fynd>", vip)                              # blev en riktig kanallänk
         self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/pins/" in c[1]]), len(posts))  # alla fästs
-        self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/reactions/" in c[1]]), len(vb.REACTION_ROLES) + 2)  # + ✅ i guiden och 🎫
+        self.assertEqual(len([c for c in calls if c[0] == "PUT" and "/reactions/" in c[1]]), len(vb.REACTION_ROLES))  # bara rollerna – resten är knappar
         calls.clear()
         self.assertEqual(discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0), [])  # andra gången: inget nytt
         self.assertEqual([c for c in calls if c[0] != "GET"], [])
@@ -4835,6 +4836,32 @@ class DiscordSetupTests(unittest.TestCase):
         button = old["components"][0]["components"][0]
         self.assertEqual((button["label"], button["emoji"]["name"], button["custom_id"]), ("Köp VIP", "💳", vb.BUY_BUTTON))
         self.assertEqual([c[1].split("/")[-2] for c in calls if c[0] == "DELETE"], ["reactions"])
+
+    def test_the_ticket_and_guide_buttons(self):
+        import discord_knappar
+        store, listener, inbox, calls = self.discord_listener([{"id": "62", "type": 0, "name": "support"},
+                                                               {"id": "58", "type": 0, "name": "guide"},
+                                                               {"id": "63", "type": 0, "name": "prischeck"}])
+        store.set_setting("discord:member_role", "77")
+        told = []
+        listener.notify_ticket = lambda *a, **k: told.append(k["new"])
+        buttons = discord_knappar.ButtonListener("tok", listener.db_path, listener)
+
+        def press(button):
+            calls.clear()
+            snowflake = str((int(time.time() * 1000) - 1420070400000) << 22)
+            buttons.pressed({"id": snowflake, "token": "t", "type": 3, "application_id": "77", "channel_id": "1",
+                             "data": {"custom_id": button}, "member": {"user": {"id": "7", "username": "Kim"}}}, store)
+            return next((c[2] for c in calls if c[1].endswith("/@original")), None)
+        self.assertIn("ticket", press(vb.TICKET_BUTTON)["content"])
+        self.assertIn("/channels/62/threads", [c[1] for c in calls])
+        press(vb.TICKET_BUTTON)                                                       # samma ticket, ägaren störs inte igen
+        self.assertNotIn("/channels/62/threads", [c[1] for c in calls])
+        self.assertEqual(told, [True])
+        self.assertIn("<#63>", press(vb.GATE_BUTTON)["content"])
+        self.assertIn(("PUT", "/guilds/9/members/7/roles/77", None), calls)
+        self.assertEqual(json.loads(store.get_setting("discord:gate:done")), ["7"])
+        self.assertIsNone(press("något annat"))
 
     def test_a_busy_database_does_not_stop_the_discord_listener(self):
         store, listener, inbox, calls = self.discord_listener([])
