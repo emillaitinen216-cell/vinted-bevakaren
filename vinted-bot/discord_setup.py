@@ -250,6 +250,15 @@ def layout(link: str, pinned: list[dict] | None = None, cfg: dict | None = None)
                      "Du får en **privat tråd (ticket)** som bara du och ägaren ser. Svaret kommer i tråden.",
                      fields=[("Vill du köpa VIP?", "Gå till <#köp-vip> i stället.")]),
                 buttons=[(f"{vb.TICKET_EMOJI} Skapa ticket", f"id:{vb.TICKET_BUTTON}"), ("Köp VIP", "#köp-vip")])),
+            ("partnerskap", "Samarbeta med oss på TikTok", "knapp", message(
+                card("🤝 Partnerskap",
+                     f"Har du **över {vb.PARTNER_FOLLOWERS} följare på TikTok** och vill samarbeta med VintedSnipes?",
+                     "",
+                     "**1.** Tryck på knappen här under.",
+                     "**2.** Fyll i ditt TikTok-namn och hur många följare du har.",
+                     "**3.** Du får en **privat tråd** med ägaren, där ni pratar om upplägget.",
+                     color=vb.DISCORD_GOLD),
+                buttons=[("🤝 Kontakta ägaren", f"id:{vb.PARTNER_BUTTON}")])),
             ("välj-roller", "Reagera för att få roller", True, message(
                 card("🎭 Välj dina roller",
                      "Tryck på emojin under det här inlägget. Tryck igen för att ta bort rollen.",
@@ -397,6 +406,8 @@ def build(token: str, guild_id: str | None, link: str, api=vb.discord_api, pause
                 if read_only == "vip-ro":
                     vip["deny"] = str(READ_ONLY)
                 payload["permission_overwrites"] = [{"id": guild_id, "type": 0, "deny": str(VIEW)}, vip]
+            elif read_only == "knapp":  # bara knappen, men man kan skriva i den privata tråden som boten öppnar
+                payload["permission_overwrites"] = [{"id": guild_id, "type": 0, "deny": str(SEND | CREATE_THREADS)}]
             elif read_only:  # @everyone-rollen har samma id som servern
                 payload["permission_overwrites"] = [{"id": guild_id, "type": 0, "deny": str(READ_ONLY)}]
             channels[name] = str(api(token, "POST", f"/guilds/{guild_id}/channels", payload)["id"])

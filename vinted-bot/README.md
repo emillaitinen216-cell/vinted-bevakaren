@@ -501,6 +501,9 @@ ingen webhook. Boten gör då dessutom det här i Discord:
   visar då *Rabattkod: halva priset*. I #bjud-in ger knappen **🔗 Hämta min länk** var och en
   sin egen länk och visar hur många man har bjudit in.
   Stängs av med `discord_referrals: false`.
+- **🤝 Partnerskap:** i #partnerskap trycker den som har över 200 följare på TikTok på **Kontakta ägaren** och fyller i
+  namn och antal följare. Då öppnas en privat tråd med dig, och du får besked i ansökningschatten. Antalet är det personen
+  själv uppger. Gränsen är `PARTNER_FOLLOWERS` i `vinted_bot.py`.
 - **📊 Veckans inbjudare:** varje söndag de fem som bjudit in flest under veckan, i #bjud-in.
 - **💎 VIP-roll:** VIP-medlemmar skriver `/discord` privat till Telegram-boten och klistrar in
   koden (`DC-…`) i #verifiera. De får då rollen 💎 VIP (guld, visas för sig) och ser den

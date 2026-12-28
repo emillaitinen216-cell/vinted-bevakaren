@@ -1,4 +1,5 @@
-"""Riktiga knappar i Discord: 💳 Köp VIP, 🎫 Skapa ticket, ✅ Jag har läst guiden, 🔗 Hämta min länk.
+"""Riktiga knappar i Discord: 💳 Köp VIP, 🎫 Skapa ticket, ✅ Jag har läst guiden, 🔗 Hämta min länk
+och 🤝 Kontakta ägaren.
 
 Ett tryck på en knapp skickas bara till en bot som är ansluten till Discords gateway (en öppen anslutning), och ska
 besvaras inom tre sekunder. Boten körs i omgångar på tio minuter. Mellan två omgångar är den borta ungefär en halv
@@ -24,6 +25,17 @@ RESUMABLE = 4000                      # stängs med 1000 eller 1001 kastar Disco
 GIVE_UP = {4004, 4010, 4011, 4012, 4013, 4014}  # fel token eller inställning – hjälper inte att försöka igen
 EPHEMERAL = 64                        # svaret syns bara för den som tryckte
 MAX_AGE = 900                         # äldre tryck än så (sekunder) öppnar ingen tråd
+
+
+def field(name: str, label: str, example: str, length: int, **more) -> dict:
+    return {"type": 18, "label": label, "component": {"type": 4, "custom_id": name, "style": 1, "max_length": length,
+                                                      "placeholder": example, **more}}
+
+
+PARTNER_FORM = {"custom_id": vb.PARTNER_BUTTON, "title": "Partnerskap med VintedSnipes", "components": [
+    field("tiktok", "Ditt TikTok-namn", "@namn", 100),
+    field("followers", "Hur många följare har du?", "t.ex. 850", 20),
+    field("idea", "Vad vill du göra? (valfritt)", "Berätta kort om din idé", 1000, style=2, required=False)]}
 
 
 class NewSession(Exception):
@@ -121,14 +133,27 @@ class ButtonListener:
         """Någon tryckte på en knapp: svara direkt (syns bara för personen) och gör det knappen är till för."""
         button = str((press.get("data") or {}).get("custom_id"))
         todo = {vb.BUY_BUTTON: ("köp-vip", self.listener.buy_vip), vb.TICKET_BUTTON: ("support", self.listener.open_ticket),
-                vb.GATE_BUTTON: ("guide", self.listener.let_in), vb.INVITE_BUTTON: ("bjud-in", self.listener.my_link)}.get(button)
-        if press.get("type") != 3 or not todo:
+                vb.GATE_BUTTON: ("guide", self.listener.let_in), vb.INVITE_BUTTON: ("bjud-in", self.listener.my_link),
+                vb.PARTNER_BUTTON: ("partnerskap", self.listener.open_partner)}.get(button)
+        form = press.get("type") == 5  # ett ifyllt formulär
+        if not (form or press.get("type") == 3) or not todo:
             return
         user = (press.get("member") or {}).get("user") or press.get("user") or {}
         age = time.time() - ((int(press["id"]) >> 22) + 1420070400000) / 1000
         if not user.get("id") or age > MAX_AGE:
             return
         api, seen, done = self.listener.api, True, None
+        if button == vb.PARTNER_BUTTON and not form:
+            try:
+                api(self.token, "POST", f"/interactions/{press['id']}/{press['token']}/callback",
+                    {"type": 9, "data": PARTNER_FORM}, 5)
+            except (vb.NotifyError, OSError):
+                pass  # för sent att visa formuläret – personen får trycka igen
+            return
+        message = {"author": user}
+        if form:
+            fields = [row.get("component") or {} for row in press["data"].get("components") or []]
+            message["form"] = {f.get("custom_id"): f.get("value") for f in fields}
         try:
             api(self.token, "POST", f"/interactions/{press['id']}/{press['token']}/callback",
                 {"type": 5, "data": {"flags": EPHEMERAL}}, 5)
@@ -136,7 +161,7 @@ class ButtonListener:
             seen = False  # för sent (trycket kom mellan två körningar) – det görs ändå
         role, start = todo
         try:
-            done = start({"author": user}, self.listener.channel(store, role) or str(press.get("channel_id")), store)
+            done = start(message, self.listener.channel(store, role) or str(press.get("channel_id")), store)
         except (vb.NotifyError, OSError) as e:
             log.warning("Discord-knapparna: trycket i #%s gick inte att utföra (%s)", role,
                         getattr(e, "status", type(e).__name__))
@@ -149,18 +174,24 @@ class ButtonListener:
             pass  # det är gjort, och i en tråd har personen fått en notis
 
     def answer(self, button: str, done, store: "vb.Store") -> dict:
-        """Svaret till den som tryckte. done: trådens id, True för guiden eller hela svaret för
-        inbjudningslänken. Tomt = det gick inte."""
+        """Svaret till den som tryckte. done: trådens id, True för guiden eller hela svaret.
+        Tomt = det gick inte."""
+        if isinstance(done, dict):
+            return done
         if button == vb.INVITE_BUTTON:
-            return done or {"content": "Det gick inte att hämta länken just nu. Tryck en gång till om en minut."}
+            return {"content": "Det gick inte att hämta länken just nu. Tryck en gång till om en minut."}
         if button == vb.GATE_BUTTON:
             check = done and self.listener.channel(store, "prischeck")
             return {"content": "Det gick inte att öppna servern just nu. Tryck en gång till om en minut." if not done else
                     "✅ Klart! Nu ser du hela servern." + (f" Börja gärna med en gratis prischeck i <#{check}>." if check else "")}
+        if not done and button == vb.PARTNER_BUTTON:
+            return {"content": "Det gick inte att öppna tråden just nu. Tryck på knappen igen om en minut."}
         if not done:
             return {"content": "Det gick inte att öppna tråden just nu. Skriv i kanalen i stället, så försöker boten igen."}
         link = self.listener.thread_link(done)
-        return {"content": "Din privata köptråd är öppen. Där står priset och hur du betalar." if button == vb.BUY_BUTTON else
-                "Din ticket är öppen. Skriv vad du behöver hjälp med där, så svarar ägaren.",
+        return {"content": {
+                    vb.BUY_BUTTON: "Din privata köptråd är öppen. Där står priset och hur du betalar.",
+                    vb.TICKET_BUTTON: "Din ticket är öppen. Skriv vad du behöver hjälp med där, så svarar ägaren.",
+                    vb.PARTNER_BUTTON: "Tack! Din privata tråd med ägaren är öppen. Du får svar där."}[button],
                 "components": [{"type": 1, "components": [{"type": 2, "style": 5, "label": "Öppna din tråd", "url": link}]}]
                 if link else []}

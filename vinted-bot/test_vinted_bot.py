@@ -4709,7 +4709,7 @@ class DiscordSetupTests(unittest.TestCase):
         import discord_setup
         api, calls = self.fake_discord()
         created = discord_setup.build("tok", None, "https://t.me/+ansok", api=api, pause=0)
-        self.assertEqual(created, ["guide", "välkommen", "regler", "vip-telegram", "support", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
+        self.assertEqual(created, ["guide", "välkommen", "regler", "vip-telegram", "support", "partnerskap", "välj-roller", "sålda-fynd", "snack", "prischeck", "bjud-in", "legit-check",
                                    "mina-vinster", "köp-sälj-byt", "tips", "köp-vip", "verifiera", "vip-fynd", "vip-säljhjälp", "vip-snack",
                                    "💎 VIP-medlemmar (räknare)"])
         counter = next(p for m, path, p in calls if m == "POST" and p and p.get("type") == 2)
@@ -5258,6 +5258,54 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertEqual(press()["content"], "https://discord.gg/kod1")
         listener.check_invites(store)
         self.assertEqual(listener.invite_counts(store), {"7": 3})                      # det gamla antalet finns kvar
+
+    def test_followers_and_tiktok_names_are_read_the_way_people_write_them(self):
+        for text, want in (("850", 850), ("1 200", 1200), ("1.200 st", 1200), ("1,2k", 1200), ("ca 3 tusen", 3000),
+                           ("1.5M", 1500000), ("201 följare", 201), ("många", None), ("", None)):
+            self.assertEqual(vb.follower_count(text), want, text)
+        for text, want in (("@kim.s_1", "kim.s_1"), ("kim", "kim"), ("https://www.tiktok.com/@kim?lang=sv", "kim"),
+                           ("jag heter kim", None), ("<@&1>", None), ("", None)):
+            self.assertEqual(vb.tiktok_name(text), want, text)
+
+    def test_partner_button_asks_for_followers_and_opens_a_thread_with_the_owner(self):
+        import discord_knappar
+        store, listener, inbox, calls = self.discord_listener([{"id": "91", "type": 0, "name": "partnerskap"}])
+        told = []
+        listener.telegram = mock.Mock(owner=lambda s: "1", to_applications=lambda s, m, p: told.append(p["text"]))
+        buttons = discord_knappar.ButtonListener("tok", listener.db_path, listener)
+
+        def send(kind, **form):
+            calls.clear()
+            snowflake = str((int(time.time() * 1000) - 1420070400000) << 22)
+            data = {"custom_id": vb.PARTNER_BUTTON, "components": [
+                {"type": 18, "component": {"type": 4, "custom_id": k, "value": v}} for k, v in form.items()]}
+            buttons.pressed({"id": snowflake, "token": "t", "type": kind, "application_id": "77", "channel_id": "91",
+                             "data": data, "member": {"user": {"id": "7", "username": "Kim"}}}, store)
+            return next((c[2] for c in calls if c[1].endswith("/@original")), None)
+        self.assertIsNone(send(3))                                                     # knappen visar formuläret
+        form = calls[-1][2]
+        self.assertEqual((form["type"], [c["component"]["custom_id"] for c in form["data"]["components"]]),
+                         (9, ["tiktok", "followers", "idea"]))
+        self.assertTrue(all(len(c["label"]) <= 45 for c in form["data"]["components"]) and len(form["data"]["title"]) <= 45)
+        self.assertIn("över 200", send(5, tiktok="@kim", followers="200", idea="")["content"])
+        self.assertIn("siffror", send(5, tiktok="@kim", followers="många", idea="")["content"])
+        self.assertEqual((told, store.get_setting("partner:user:7")), ([], None))
+        self.assertIn("privata tråd", send(5, tiktok="@kim", followers="1,2k", idea="Hej <b>")["content"])
+        self.assertIn("/channels/91/threads", [c[1] for c in calls])
+        self.assertIn("1 200 följare", told[0])
+        self.assertIn("Hej &lt;b&gt;", told[0])
+        send(5, tiktok="@kim", followers="1300", idea="")                              # samma tråd nästa gång
+        self.assertNotIn("/channels/91/threads", [c[1] for c in calls])
+        self.assertEqual(len(told), 1)
+
+    def test_partner_channel_lets_people_write_in_their_thread_only(self):
+        api, calls = self.fake_discord()
+        with mock.patch("builtins.print"):
+            discord_setup.build("tok", None, "", api=api, pause=0)
+        deny = int(next(c for c in api("tok", "GET", "/guilds/9/channels") if c["name"] == "partnerskap")
+                   ["permission_overwrites"][0]["deny"])
+        self.assertTrue(deny & discord_setup.SEND)
+        self.assertFalse(deny & (1 << 38))
 
     def test_vip_verification_gives_role_and_hides_the_code(self):
         store, listener, inbox, calls = self.discord_listener([{"id": "77", "type": 0, "name": "verifiera"}])

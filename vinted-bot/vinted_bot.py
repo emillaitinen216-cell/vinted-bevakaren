@@ -1049,9 +1049,10 @@ def vip_count_text(count) -> str:
     return f"💎 **Just nu {count} VIP-medlemmar**"
 GATE_MARK = "Har du läst guiden?"  # det fästa meddelandet i #guide som man reagerar på
 # Roller man väljer själv genom att reagera i #välj-roller: emoji -> roll.
-# Knapparna i #köp-vip, #support, #guide och #bjud-in, se discord_knappar.py
+# Knapparna i #köp-vip, #support, #guide, #bjud-in och #partnerskap, se discord_knappar.py
 BUY_BUTTON, TICKET_BUTTON, GATE_BUTTON = "vip:kop", "support:ticket", "guide:klar"
-INVITE_BUTTON = "bjudin:lank"
+INVITE_BUTTON, PARTNER_BUTTON = "bjudin:lank", "partner:kontakt"
+PARTNER_FOLLOWERS = 200  # så många följare på TikTok måste man ha fler än för att kontakta ägaren i #partnerskap
 BUY_EMOJI, TICKET_EMOJI = "💳", "🎫"  # tryck på dem i #köp-vip och #support i stället för att skriva
 REACTION_ROLES = {
     "🌱": "🌱 Nybörjare", "🔁": "🔁 Reseller", "🏆": "🏆 Proffs",
@@ -1179,6 +1180,24 @@ def discord_set_vip_nick(token: str, guild: str, user: str, vip: bool, api=None)
         return True
     except NotifyError:
         return False  # t.ex. serverns ägare, eller någon med högre roll än boten
+
+
+def follower_count(text: str) -> int | None:
+    """Antal följare så som folk skriver det: "850", "1 200", "1.200", "1,2k", "ca 3 tusen". None = ingen siffra."""
+    m = re.search(r"(\d[\d\s.,]*)\s*(k\b|tusen|m\b|milj)?", str(text or "").lower())
+    if not m:
+        return None
+    digits, unit = re.sub(r"\s", "", m.group(1)).strip(".,"), m.group(2) or ""
+    if unit:
+        return round(float(digits.replace(",", ".")) * (1_000_000 if unit[0] == "m" else 1000)) if digits.replace(
+            ",", ".").count(".") < 2 else None
+    return int(re.sub(r"[.,]", "", digits))
+
+
+def tiktok_name(text: str) -> str | None:
+    """Kontonamnet ur "@namn", "namn" eller en länk till profilen."""
+    m = re.fullmatch(r"(?:https?://)?(?:www\.)?(?:tiktok\.com/)?@?([A-Za-z0-9_.]{2,24})(?:[/?].*)?", str(text or "").strip())
+    return m.group(1) if m else None
 
 
 def invite_counts(store: "Store") -> dict[str, int]:
@@ -5917,6 +5936,59 @@ class DiscordListener:
                                            "since": int(time.time())}, ensure_ascii=False))
         self.notify_ticket(thread_id, name, text, store, new=True, number=number)
         log.info("Discord: öppnade en support-ticket")
+        return thread_id
+
+    # ---- Partnerskap: knappen i #partnerskap → formulär → privat tråd med ägaren, besked i Telegram ----
+
+    def open_partner(self, message: dict, channel: str, store: "Store") -> str | dict | None:
+        """Någon skickade formuläret i #partnerskap (message["form"]: tiktok, followers, idea). Ger trådens id, eller
+        ett svar till personen om uppgifterna inte räcker."""
+        author, form = message.get("author") or {}, message.get("form") or {}
+        user, name = str(author.get("id")), str(author.get("global_name") or author.get("username") or "Någon")[:40]
+        account, followers = tiktok_name(form.get("tiktok")), follower_count(form.get("followers"))
+        if not account or followers is None:
+            wrong = "TikTok-namnet, t.ex. @namn" if not account else "antalet följare med siffror, t.ex. 850"
+            return {"content": f"Jag kunde inte läsa {wrong}. Tryck på knappen och försök igen."}
+        if followers <= PARTNER_FOLLOWERS:
+            return {"content": f"Tack för intresset! Partnerskap är för dig med över {PARTNER_FOLLOWERS} följare på TikTok. "
+                               "Kom gärna tillbaka när du har nått dit."}
+        idea = str(form.get("idea") or "").strip()[:1000]
+        shown = f"{followers:,}".replace(",", " ")
+        facts = [f"**TikTok:** <https://www.tiktok.com/@{account}>", f"**Följare:** {shown}"] + (
+            ["**Idé:**"] + [f"> {line}" for line in idea.splitlines()[:15]] if idea else [])
+        key = f"partner:user:{user}"
+        state = json.loads(store.get_setting(key) or "{}")
+        if state.get("thread"):
+            try:  # redan en tråd: fortsätt i den
+                self.api(self.token, "POST", f"/channels/{state['thread']}/messages", {
+                    "content": "\n".join([f"<@{user}> din partnertråd är här 👇", ""] + facts)[:2000],
+                    "allowed_mentions": {"users": [user]}})
+                return str(state["thread"])
+            except NotifyError:
+                pass  # tråden är borttagen – gör en ny
+        thread = self.api(self.token, "POST", f"/channels/{channel}/threads", {
+            "name": f"Partner – {name}"[:90], "type": 12, "invitable": False, "auto_archive_duration": 10080})
+        thread_id = str((thread or {}).get("id") or "")
+        if not thread_id:
+            return None
+        self.api(self.token, "PUT", f"/channels/{thread_id}/thread-members/{user}")
+        self.add_owner(thread_id, store)
+        self.api(self.token, "POST", f"/channels/{thread_id}/messages", {
+            "content": "\n".join([f"🤝 **Partnerskap** – <@{user}>, den här tråden ser bara du och ägaren.", ""] + facts
+                                 + ["", "Ägaren svarar här så snart som möjligt."])[:2000],
+            "allowed_mentions": {"users": [user]}})
+        store.set_setting(key, json.dumps({"thread": thread_id, "name": name, "since": int(time.time())}, ensure_ascii=False))
+        log.info("Discord: en ny partnerförfrågan")
+        tg = self.telegram_helper()
+        if tg and tg.owner(store):
+            lines = [f"<b>🤝 Ny partnerförfrågan</b> från {escape(name, quote=False)}",
+                     f'TikTok: <a href="https://www.tiktok.com/@{account}">@{account}</a>, uppger {shown} följare']
+            if idea:
+                lines.append(f"💬 {escape(idea[:300], quote=False)}")
+            if link := self.thread_link(thread_id):
+                lines.append(f'<a href="{escape(link)}">Öppna i Discord</a>')
+            tg.to_applications(store, "sendMessage", {"text": "\n".join(lines), "parse_mode": "HTML",
+                                                      "link_preview_options": {"is_disabled": True}})
         return thread_id
 
     def notify_ticket(self, thread: str, name: str, text: str, store: "Store", new: bool, number: int = 0) -> None:
