@@ -5962,5 +5962,44 @@ class DiscordSetupTests(unittest.TestCase):
         self.assertEqual(payload["embeds"][0]["title"], "❌ SÅLD inom 5 min – Moncler")
         self.assertEqual(store.get_setting("discord:teaser_channel"), "77")
 
+class VintedBusyTests(unittest.TestCase):
+    """Vinted svarar ibland 503 i några sekunder: sökningen ska göras om, inte hoppas över."""
+
+    def client(self, *answers):
+        client = vb.VintedClient.__new__(vb.VintedClient)
+        client.retries, client.retry_wait = 2, (0.0, 0.0)
+        client.params = lambda *a: []
+        client._fetch_once = mock.Mock(side_effect=answers)
+        return client
+
+    def test_busy_once_is_retried(self):
+        client = self.client(vb.Unavailable("HTTP 503"), ["annons"])
+        with mock.patch.object(vb.time, "sleep"):
+            self.assertEqual(client.fetch(mock.Mock()), ["annons"])
+
+    def test_busy_twice_gives_up(self):
+        client = self.client(vb.Unavailable("HTTP 503"), vb.Unavailable("HTTP 503"), ["annons"])
+        with mock.patch.object(vb.time, "sleep"), self.assertRaises(vb.FetchError):
+            client.fetch(mock.Mock())
+        self.assertEqual(client._fetch_once.call_count, 2)
+
+    def test_no_retry_when_caller_is_in_a_hurry_or_page_is_wrong(self):
+        for client, retries in ((self.client(vb.Unavailable("HTTP 503"), ["annons"]), 0),
+                                (self.client(vb.FetchError("HTTP 400"), ["annons"]), None)):
+            with mock.patch.object(vb.time, "sleep"), self.assertRaises(vb.FetchError):
+                client.fetch(mock.Mock(), retries=retries)
+            self.assertEqual(client._fetch_once.call_count, 1)
+
+    def test_server_error_becomes_unavailable(self):
+        client = vb.VintedClient.__new__(vb.VintedClient)
+        client.base, client.timeout, client.debug_dir = "https://www.vinted.se", 5, None
+        client.session = mock.Mock()
+        for status, kind in ((503, vb.Unavailable), (400, vb.FetchError)):
+            client.session.get.return_value = mock.Mock(status_code=status)
+            with self.assertRaises(vb.FetchError) as caught:
+                client._fetch_once(mock.Mock(), 1, [])
+            self.assertIs(type(caught.exception), kind)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -146,6 +146,10 @@ class Blocked(FetchError):
     """Vinted/Cloudflare nekade anropet (403/429) – dags att pausa."""
 
 
+class Unavailable(FetchError):
+    """Vinted hade ett tillfälligt fel (500–599) – går oftast bra några sekunder senare."""
+
+
 # --------------------------------------------------------------------------
 # Textmatchning
 # --------------------------------------------------------------------------
@@ -559,6 +563,11 @@ class VintedClient:
         for attempt in range(retries + 1):
             try:
                 return self._fetch_once(search, page, params)
+            except Unavailable as e:
+                if attempt >= min(retries, 1):  # bara ett nytt försök, annars tar nästa varv den
+                    raise
+                log.debug("%s: %s – försöker igen", search.name, e)
+                time.sleep(random.uniform(3.0, 6.0))
             except Blocked as e:
                 if attempt == retries:
                     raise
@@ -598,6 +607,8 @@ class VintedClient:
             if resp.status_code in (401, 403, 429):
                 self._new_session()
                 raise Blocked(f"HTTP {resp.status_code}")
+            if resp.status_code >= 500:
+                raise Unavailable(f"HTTP {resp.status_code}")
             if resp.status_code != 200:
                 raise FetchError(f"HTTP {resp.status_code}")
             if self.debug_dir:
