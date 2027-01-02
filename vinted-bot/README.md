@@ -15,8 +15,8 @@ Färdiga sökningar finns för:
 - **Dunjackor:** Moncler, Canada Goose, Arc'teryx, Parajumpers, Patagonia, Colmar och
   Moose Knuckles
 - **Jackor och rockar:** Barbour (quiltade och vaxjackor), Stone Island, C.P. Company,
-  Burberry, Arc'teryx, Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg, Hollister,
-  Maison Margiela och vintage fårskinnsjackor
+  Burberry, Arc'teryx, Herno, Ralph Lauren, Woolrich, Patagonia, J.Lindeberg, Hollister
+  och vintage fårskinnsjackor
 - **Tröjor, hoodies och skjortor:** Moncler, Acne Studios, C.P. Company, Ami Paris,
   Stone Island, Burberry, Ralph Lauren (även quarter-zip och kabelstickat), J.Lindeberg,
   Abercrombie & Fitch, Hollister, Stüssy, Patagonia (fleece), Maison Margiela och Superdry

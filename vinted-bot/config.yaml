@@ -1067,21 +1067,6 @@ searches:
       MM6: ignorera
       H&M: ignorera         # samarbetet med H&M är billigare
 
-  - name: Maison Margiela jackor
-    query: margiela
-    catalog: [1206]
-    tags: [Jacka]
-    min_price: 200
-    max_price: 1100
-    min_profit: 380
-    suspicious_below: 500
-    exclude_keywords: [style, stil, styl, w stylu, type, inspo]
-    brands:
-      Maison Margiela: 1600  # jackor: median ~2 900 kr, få annonser
-      Maison Martin Margiela: 1600
-      MM6: ignorera
-      H&M: ignorera
-
   # ---------------- Skor, herr (kategori 1231) ----------------
   # Mätta på vinted.se i december 2026: utbud per dygn, pris (median och undre kvartil)
   # och hur många som sparar annonserna. Sneakersökningarna gäller en modell, och
